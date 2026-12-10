@@ -29,7 +29,12 @@ CREATE TABLE IF NOT EXISTS participants (
 -- Liste d'envies, visible par la personne qui doit offrir le cadeau.
 ALTER TABLE participants ADD COLUMN IF NOT EXISTS wishlist TEXT;
 
+-- Appareil qui a pioché pour ce participant (empreinte d'un cookie secret) et date du tirage.
+ALTER TABLE participants ADD COLUMN IF NOT EXISTS device_hash TEXT;
+ALTER TABLE participants ADD COLUMN IF NOT EXISTS drawn_at TIMESTAMPTZ;
+
 CREATE INDEX IF NOT EXISTS participants_draw_id_idx ON participants(draw_id);
+CREATE INDEX IF NOT EXISTS participants_device_hash_idx ON participants(device_hash);
 
 -- Photos stockées en base : les hébergeurs gratuits effacent le disque à chaque redémarrage.
 CREATE TABLE IF NOT EXISTS photos (

@@ -246,7 +246,7 @@ els.savePeopleBtn.addEventListener('click', () => savePeople());
 async function unlock(person) {
   const confirmed = await confirmDialog({
     title: `Débloquer ${person.name} ?`,
-    message: `${person.name} pourra revoir son résultat depuis un autre appareil (pratique après un changement de téléphone).`,
+    message: `${person.name} pourra piocher à nouveau, depuis n'importe quel appareil (pratique après un changement de téléphone). La personne à gâter restera la même.`,
     confirmLabel: 'Débloquer',
     icon: '🔓'
   });
@@ -255,7 +255,7 @@ async function unlock(person) {
     applyView(await api(`${base}/participants/${encodeURIComponent(person.id)}/unlock`, { method: 'POST' }), {
       keepPeople: dirty
     });
-    toast(`${person.name} peut revoir son résultat.`, { type: 'success', icon: '🔓' });
+    toast(`${person.name} peut piocher à nouveau.`, { type: 'success', icon: '🔓' });
   } catch (err) {
     toast(err.message, { type: 'error' });
   }
@@ -426,6 +426,11 @@ function renderLaunch() {
     h(
       'div',
       { class: 'actions' },
+      h(
+        'a',
+        { class: 'btn btn-gold', href: `/village.html?code=${encodeURIComponent(draw.publicCode)}`, target: '_blank', rel: 'noopener' },
+        '🏘️ Voir le village'
+      ),
       h('button', { type: 'button', class: 'btn btn-danger', onclick: reset }, '↺ Réinitialiser le tirage')
     )
   );
@@ -474,6 +479,7 @@ async function reset() {
 function renderLinks() {
   const origin = window.location.origin;
   els.publicUrl.value = `${origin}/draw.html?code=${draw.publicCode}`;
+  $('villageUrl').value = `${origin}/village.html?code=${draw.publicCode}`;
   els.adminUrl.value = `${origin}/admin.html?code=${draw.adminCode}`;
 }
 

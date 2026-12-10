@@ -460,7 +460,8 @@ img {
   box-shadow: var(--shadow-card);
 }
 
-.card::before {
+.card::before,
+.village-frame::before {
   content: '';
   position: absolute;
   top: -13px;
@@ -1276,6 +1277,10 @@ textarea.input {
 
 .bauble.is-done .bauble__tag {
   color: var(--green-2);
+}
+
+.bauble.is-suggested .bauble__tag {
+  color: var(--red-2);
 }
 
 .draw-actions {
@@ -2110,6 +2115,561 @@ textarea.input {
 .chain__arrow {
   color: var(--gold-2);
   font-weight: 700;
+}
+
+/* =========================================================
+   Village de Noël
+   ========================================================= */
+
+.page--village {
+  max-width: 1160px;
+}
+
+/* Le village a sa propre nuit : la lune du décor général ne ferait que dépasser du cadre */
+body:has(.page--village) .moon {
+  display: none;
+}
+
+.page-narrow {
+  max-width: 760px;
+  margin: 0 auto;
+}
+
+.village-frame {
+  position: relative;
+  margin-top: 30px;
+  padding: 10px;
+  border-radius: 34px;
+  background: linear-gradient(180deg, var(--cream), #efe0c2);
+  box-shadow: var(--shadow-card);
+}
+
+.village-frame::before {
+  z-index: 2;
+}
+
+.village {
+  position: relative;
+  height: clamp(420px, 50vw, 560px);
+  border-radius: 26px;
+  overflow: hidden;
+  background: #0b1a3a;
+  isolation: isolate;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.village.has-me {
+  cursor: pointer;
+}
+
+.village:focus-visible {
+  outline: 3px solid var(--gold);
+  outline-offset: 4px;
+}
+
+.village__bg,
+.village__bg > svg,
+.village__people,
+.village__labels {
+  position: absolute;
+  inset: 0;
+}
+
+.village__bg > svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.village .tw {
+  animation: bulb 1.8s ease-in-out var(--d, 0s) infinite;
+}
+
+.v-aurora {
+  animation: aurora 9s ease-in-out infinite alternate;
+}
+
+@keyframes aurora {
+  from { opacity: 0.55; }
+  to { opacity: 1; }
+}
+
+.village__labels {
+  z-index: 950;
+  pointer-events: none;
+}
+
+.village__corner {
+  position: absolute;
+  bottom: -2px;
+  z-index: 900;
+  width: clamp(72px, 9vw, 112px);
+  pointer-events: none;
+}
+
+.village__corner svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.village__corner--left { left: -14px; }
+.village__corner--right { right: -14px; transform: scaleX(-1); }
+
+.village__snowbank {
+  position: absolute;
+  left: 0;
+  bottom: -1px;
+  z-index: 899;
+  width: 100%;
+  height: 18px;
+  pointer-events: none;
+}
+
+.village__status,
+.village__hint {
+  position: absolute;
+  left: 50%;
+  z-index: 1000;
+  width: max-content;
+  max-width: calc(100% - 28px);
+  margin: 0;
+  border-radius: 999px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: center;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.village__status {
+  top: 14px;
+  padding: 8px 16px;
+  font-size: 0.95rem;
+  color: #fff;
+  background: rgba(6, 16, 39, 0.66);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
+}
+
+.village__status:empty {
+  display: none;
+}
+
+.village__hint {
+  top: 58px;
+  padding: 6px 14px;
+  font-size: 0.88rem;
+  color: #4a2c00;
+  background: var(--gold);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.3);
+  animation: hint 1.6s ease-in-out infinite;
+}
+
+@keyframes hint {
+  0%, 100% { transform: translateX(-50%) translateY(0); }
+  50% { transform: translateX(-50%) translateY(4px); }
+}
+
+.village__marker {
+  position: absolute;
+  z-index: 470;
+  width: 46px;
+  height: 14px;
+  margin: -7px 0 0 -23px;
+  border: 3px solid rgba(245, 196, 81, 0.95);
+  border-radius: 50%;
+  pointer-events: none;
+  animation: marker 0.7s ease-out forwards;
+}
+
+@keyframes marker {
+  from { opacity: 1; transform: scale(0.4); }
+  to { opacity: 0; transform: scale(1.5); }
+}
+
+/* Habitants : un petit corps en tenue de Noël, avec la photo pour tête */
+
+.villager {
+  --dir: 1;
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100px;
+  height: 168px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  transform-origin: 50% 100%;
+  will-change: transform;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.villager:focus-visible {
+  outline: none;
+}
+
+.villager:focus-visible .villager__head {
+  box-shadow: 0 0 0 3px #fff, 0 0 0 7px var(--gold) !important;
+}
+
+.villager__shadow {
+  position: absolute;
+  left: 50%;
+  bottom: -5px;
+  width: 60px;
+  height: 13px;
+  margin-left: -30px;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(24, 44, 84, 0.38), transparent);
+}
+
+.villager__halo {
+  position: absolute;
+  left: 50%;
+  bottom: -10px;
+  width: 88px;
+  height: 24px;
+  margin-left: -44px;
+  border: 3px solid rgba(245, 196, 81, 0.95);
+  border-radius: 50%;
+  box-shadow: 0 0 14px rgba(245, 196, 81, 0.85), inset 0 0 10px rgba(245, 196, 81, 0.6);
+  animation: halo 1.6s ease-in-out infinite;
+}
+
+@keyframes halo {
+  0%, 100% { transform: scale(1); opacity: 0.95; }
+  50% { transform: scale(1.12); opacity: 0.55; }
+}
+
+.villager__bob {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 100%;
+  animation: idle-sway 3.4s ease-in-out var(--delay, 0s) infinite;
+}
+
+.villager__body,
+.villager__hat {
+  position: absolute;
+  left: 10px;
+  width: 80px;
+  transform: scaleX(var(--dir));
+}
+
+.villager__body {
+  bottom: 0;
+  height: 84px;
+}
+
+.villager__hat {
+  bottom: 105px;
+  height: 56px;
+  pointer-events: none;
+}
+
+.villager__body svg,
+.villager__hat svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.villager .villager__head {
+  position: absolute;
+  left: 16px;
+  bottom: 62px;
+  box-shadow: 0 0 0 3px #fff, 0 6px 10px rgba(0, 0, 0, 0.28);
+}
+
+.villager.is-me .villager__head {
+  box-shadow: 0 0 0 3px #fff, 0 0 0 6px var(--gold), 0 6px 12px rgba(0, 0, 0, 0.3);
+}
+
+.v-leg--a { transform-box: view-box; transform-origin: 34px 52px; }
+.v-leg--b { transform-box: view-box; transform-origin: 46px 52px; }
+.v-arm--a { transform-box: view-box; transform-origin: 25px 27px; }
+.v-arm--b { transform-box: view-box; transform-origin: 55px 27px; }
+
+.villager.is-walking .villager__bob {
+  animation: walk-bob 0.22s ease-in-out infinite alternate;
+}
+
+.villager.is-walking .v-leg--a { animation: step 0.44s ease-in-out infinite; }
+.villager.is-walking .v-leg--b { animation: step 0.44s ease-in-out -0.22s infinite; }
+.villager.is-walking .v-arm--a { animation: arm-swing 0.44s ease-in-out infinite alternate; }
+.villager.is-walking .v-arm--b { animation: arm-swing 0.44s ease-in-out -0.44s infinite alternate; }
+
+.villager.is-waving .v-arm--b {
+  animation: wave 0.3s ease-in-out infinite alternate;
+}
+
+.villager.is-greeting .v-arm--b {
+  animation: greet 3.4s ease-in-out infinite;
+}
+
+.villager.is-hopping .villager__bob {
+  animation: hop 0.5s cubic-bezier(0.3, 0.7, 0.4, 1) 2;
+}
+
+@keyframes idle-sway {
+  0%, 100% { transform: rotate(-1.4deg); }
+  50% { transform: rotate(1.4deg); }
+}
+
+@keyframes walk-bob {
+  from { transform: translateY(0) rotate(calc(var(--dir) * 2deg)); }
+  to { transform: translateY(-4px) rotate(calc(var(--dir) * 4deg)); }
+}
+
+@keyframes step {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-5px); }
+}
+
+@keyframes arm-swing {
+  from { transform: rotate(14deg); }
+  to { transform: rotate(-14deg); }
+}
+
+@keyframes wave {
+  from { transform: rotate(-125deg); }
+  to { transform: rotate(-165deg); }
+}
+
+@keyframes greet {
+  0%, 55%, 100% { transform: rotate(0); }
+  10%, 26%, 42% { transform: rotate(-160deg); }
+  18%, 34% { transform: rotate(-125deg); }
+}
+
+@keyframes hop {
+  0%, 100% { transform: translateY(0); }
+  40% { transform: translateY(-18px); }
+}
+
+/* Prénoms et bulles, toujours lisibles au-dessus de la foule */
+
+.village-label {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  will-change: transform;
+}
+
+.village-label__tag {
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.4;
+  white-space: nowrap;
+  color: #fff;
+  background: rgba(6, 16, 39, 0.72);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+}
+
+.village-label.is-me .village-label__tag {
+  color: #4a2c00;
+  background: var(--gold);
+  box-shadow: 0 0 0 2px #fff, 0 4px 10px rgba(0, 0, 0, 0.3);
+}
+
+.village-label__bubble {
+  position: relative;
+  width: max-content;
+  max-width: 190px;
+  padding: 7px 12px;
+  border-radius: 14px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: center;
+  color: var(--ink);
+  background: #fff;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.3);
+  transform-origin: 50% 100%;
+  translate: var(--shift, 0px) 0;
+}
+
+.village-label__bubble::after {
+  content: '';
+  position: absolute;
+  left: calc(50% - var(--shift, 0px));
+  top: 100%;
+  margin-left: -7px;
+  border: 7px solid transparent;
+  border-top-color: #fff;
+  border-bottom: 0;
+}
+
+.village-label__bubble.is-in {
+  animation: bubble-in 0.35s cubic-bezier(0.2, 1.4, 0.4, 1);
+}
+
+@keyframes bubble-in {
+  from { opacity: 0; transform: translateY(6px) scale(0.6); }
+}
+
+@media (max-width: 560px) {
+  .village-frame { padding: 7px; border-radius: 28px; margin-top: 24px; }
+  .village { border-radius: 22px; }
+  .village__status { font-size: 0.85rem; padding: 7px 12px; }
+  .village-label__tag { font-size: 11.5px; padding: 1px 8px; }
+  .village-label__bubble { font-size: 12.5px; max-width: 150px; padding: 6px 10px; }
+}
+
+/* Autour du village */
+
+.join {
+  text-align: center;
+}
+
+.join h2 {
+  justify-content: center;
+}
+
+.secret {
+  text-align: center;
+  margin-top: 10px;
+}
+
+.residents {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 10px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.resident {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: inset 0 0 0 2px var(--cream-2);
+}
+
+.resident .avatar {
+  box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--gold);
+}
+
+.resident.is-me {
+  background: #fff8e1;
+  box-shadow: inset 0 0 0 2px var(--gold-2);
+}
+
+.resident--empty {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.resident__name {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.resident__since {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.awaiting h3 {
+  margin-top: 20px !important;
+}
+
+.awaiting__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.awaiting__person {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px 4px 4px;
+  border-radius: 999px;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--cream-2);
+}
+
+.awaiting__person .avatar {
+  filter: grayscale(1);
+  opacity: 0.65;
+  box-shadow: none;
+}
+
+/* Aperçu du personnage, juste après le tirage */
+
+.teaser {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  margin-top: 26px;
+  padding: 20px 24px 20px 18px;
+  border-radius: 20px;
+  text-align: left;
+  color: #fff;
+  background:
+    radial-gradient(260px 120px at 18% 100%, rgba(255, 210, 122, 0.25), transparent 70%),
+    linear-gradient(180deg, #13284f, #0c1d3d);
+  box-shadow: inset 0 0 0 2px rgba(245, 196, 81, 0.55);
+  overflow: hidden;
+}
+
+.teaser h3 {
+  color: #fff !important;
+  font-size: 1.15rem !important;
+}
+
+.teaser p {
+  margin: 0 0 16px;
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.teaser__stage {
+  position: relative;
+  flex: none;
+  width: 116px;
+  height: 182px;
+}
+
+.teaser__stage::before {
+  content: '';
+  position: absolute;
+  left: -10px;
+  right: -10px;
+  bottom: 0;
+  height: 26px;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, #ffffff, #dfe9f7 70%, transparent);
+}
+
+.teaser .villager {
+  left: 8px;
+  top: auto;
+  bottom: 12px;
+  cursor: default;
+}
+
+@media (max-width: 560px) {
+  .teaser { flex-direction: column; text-align: center; padding: 20px 18px; }
 }
 
 /* ---------- Mouvement réduit ---------- */

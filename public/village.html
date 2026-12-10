@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Père Noël Secret · Le village de Noël 🏘️</title>
+  <meta name="description" content="Le village de Noël des copinous : chaque personne qui a pioché y apparaît, avec sa photo." />
+  <meta name="theme-color" content="#061027" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="🏘️ Le village de Noël des copinous" />
+  <meta property="og:description" content="Qui a déjà pioché ? Viens voir qui est arrivé au village !" />
+  <meta property="og:image" content="https://secret-santa-party.onrender.com/img/og.jpg" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <link rel="icon" href="/img/favicon.svg" type="image/svg+xml" />
+  <link rel="preload" href="/fonts/fredoka.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="/fonts/mountains-of-christmas-700.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="/styles.css" />
+  <script type="module" src="/js/village.js"></script>
+</head>
+<body>
+  <main class="page page--village">
+    <header class="page-head">
+      <p class="kicker">🏘️ Le village de Noël</p>
+      <h1 class="page-title" id="villageTitle">Les lutins arrivent…</h1>
+      <div class="chips" id="villageChips"></div>
+    </header>
+
+    <div class="page-narrow">
+      <div class="banner" id="revealedBanner" hidden>
+        <span>📜 Les secrets de ce tirage ont été dévoilés !</span>
+        <a id="revealedLink" href="/archives.html">Voir qui offrait à qui →</a>
+      </div>
+
+      <section class="card waiting" id="errorCard" hidden>
+        <div class="waiting__icon" aria-hidden="true">🧭</div>
+        <h2 style="justify-content: center">Village introuvable</h2>
+        <p class="muted" id="errorText">Vérifie que tu utilises bien le lien envoyé par l'organisateur.</p>
+      </section>
+    </div>
+
+    <div class="village-frame" id="villageFrame" hidden>
+      <div class="village" id="scene" tabindex="0" role="group" aria-label="Le village de Noël">
+        <div class="village__bg" id="villageBg"></div>
+        <div class="village__people" id="villagePeople"></div>
+        <div class="village__corner village__corner--left" id="cornerLeft"></div>
+        <div class="village__corner village__corner--right" id="cornerRight"></div>
+        <div class="village__labels" id="villageLabels"></div>
+        <p class="village__status" id="villageStatus" aria-live="polite"></p>
+        <p class="village__hint" id="villageHint" hidden>👣 Touche la neige pour te promener</p>
+      </div>
+    </div>
+
+    <div class="page-narrow">
+      <section class="card join" id="joinCard" hidden>
+        <h2><span class="h-icon" aria-hidden="true">🎁</span> Rejoins le village !</h2>
+        <p class="muted" id="joinText">Pioche ton prénom pour découvrir ton secret… et rejoindre le village avec ta photo.</p>
+        <div class="actions">
+          <a class="btn btn-primary btn-lg" id="joinLink" href="/">🎁 Aller piocher</a>
+        </div>
+      </section>
+
+      <section class="card" id="secretCard" hidden>
+        <h2><span class="h-icon" aria-hidden="true">🤫</span> Ton secret</h2>
+        <p class="muted">Personne ne regarde par-dessus ton épaule ? Tu peux revoir à qui tu offres et compléter ta liste d'envies.</p>
+        <div class="actions">
+          <button type="button" class="btn btn-gold" id="showSecretBtn">🎁 Revoir mon secret</button>
+        </div>
+        <div id="secretBody" hidden></div>
+      </section>
+
+      <section class="card" id="residentsCard" hidden>
+        <h2><span class="h-icon" aria-hidden="true">🏡</span> Les habitants</h2>
+        <ul class="residents" id="residents"></ul>
+        <div class="awaiting" id="awaiting"></div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

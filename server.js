@@ -1,7 +1,7 @@
 const express = require('express');
 const path = require('node:path');
 const fs = require('node:fs');
-const { randomBytes } = require('node:crypto');
+const { randomBytes, createHash } = require('node:crypto');
 const multer = require('multer');
 const { Pool } = require('pg');
 const { MIN_PARTICIPANTS, generateAssignment } = require('./lib/assignment');
@@ -13,6 +13,8 @@ const TITLE_MAX = 120;
 const NAME_MAX = 60;
 const WISHLIST_MAX = 1000;
 const PHOTO_URL_MAX = 500;
+const DEVICE_COOKIE = 'pns_device';
+const DEVICE_MAX_AGE = 400 * 24 * 60 * 60 * 1000; // la durée maximale acceptée par les navigateurs
 
 // ---------- Postgres ----------
 
@@ -137,6 +139,67 @@ async function getParticipant(db, drawId, participantId, { lock = false } = {}) 
   return res.rows[0];
 }
 
+function publicParticipant(p) {
+  return {
+    id: p.id,
+    name: p.name,
+    photoUrl: p.photo_url,
+    hasDrawn: p.has_drawn,
+    drawnAt: p.drawn_at
+  };
+}
+
+function personWithWishlist(p) {
+  return { id: p.id, name: p.name, photoUrl: p.photo_url, wishlist: p.wishlist || '' };
+}
+
+async function getReceiver(db, participant) {
+  const res = await db.query('SELECT * FROM participants WHERE id = $1', [
+    participant.assigned_participant_id
+  ]);
+  if (res.rows.length === 0) throw new HttpError(500, 'Aucune personne assignée à ce participant.');
+  return res.rows[0];
+}
+
+// ---------- Appareils ----------
+// Chaque appareil reçoit un identifiant secret, rangé dans un cookie que les scripts de la page
+// ne peuvent pas lire. Au moment du tirage, son empreinte est enregistrée sur le participant :
+// l'appareil est ensuite reconnu à chaque visite, sans compte ni mot de passe.
+
+function readCookie(req, name) {
+  for (const part of (req.headers.cookie || '').split(';')) {
+    const index = part.indexOf('=');
+    if (index > 0 && part.slice(0, index).trim() === name) return part.slice(index + 1).trim();
+  }
+  return null;
+}
+
+function deviceOf(req, res) {
+  let token = readCookie(req, DEVICE_COOKIE);
+  if (!token || !/^[\w-]{32,64}$/.test(token)) token = randomBytes(24).toString('base64url');
+  // Renvoyé à chaque visite pour prolonger sa durée de vie.
+  res.cookie(DEVICE_COOKIE, token, {
+    httpOnly: true,
+    secure: req.secure,
+    sameSite: 'lax',
+    maxAge: DEVICE_MAX_AGE,
+    path: '/'
+  });
+  return createHash('sha256').update(token).digest('hex');
+}
+
+// Un habitué : l'an dernier, cet appareil a pioché pour quelqu'un qui porte le même prénom.
+async function suggestFor(device, participants) {
+  const res = await query(
+    'SELECT name FROM participants WHERE device_hash = $1 ORDER BY drawn_at DESC NULLS LAST LIMIT 1',
+    [device]
+  );
+  if (res.rows.length === 0) return null;
+  const known = res.rows[0].name.toLocaleLowerCase('fr');
+  const match = participants.find((p) => !p.has_drawn && p.name.toLocaleLowerCase('fr') === known);
+  return match ? match.id : null;
+}
+
 // Vue organisateur : jamais les attributions, pour que l'organisateur garde la surprise lui aussi.
 async function adminView(db, draw) {
   const participants = await getParticipants(db, draw.id);
@@ -156,8 +219,16 @@ async function adminView(db, draw) {
 // ---------- Middlewares ----------
 
 app.disable('x-powered-by');
+// Render place un relais HTTPS devant l'application : nécessaire pour savoir si la visite est en https.
+app.set('trust proxy', 1);
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
+
+// Les réponses de l'API dépendent de l'appareil : jamais de cache.
+app.use('/api', (req, res, next) => {
+  res.set('Cache-Control', 'no-store');
+  next();
+});
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -319,7 +390,8 @@ app.post('/api/draws/:adminCode/start', async (req, res) => {
     for (const id of ids) {
       await client.query(
         `UPDATE participants
-         SET assigned_participant_id = $1, has_drawn = FALSE, updated_at = now()
+         SET assigned_participant_id = $1, has_drawn = FALSE, device_hash = NULL, drawn_at = NULL,
+             updated_at = now()
          WHERE id = $2`,
         [assignment[id], id]
       );
@@ -340,7 +412,8 @@ app.post('/api/draws/:adminCode/reset', async (req, res) => {
     const draw = await getDrawByAdmin(client, req.params.adminCode, { lock: true });
     await client.query(
       `UPDATE participants
-       SET assigned_participant_id = NULL, has_drawn = FALSE, updated_at = now()
+       SET assigned_participant_id = NULL, has_drawn = FALSE, device_hash = NULL, drawn_at = NULL,
+           updated_at = now()
        WHERE draw_id = $1`,
       [draw.id]
     );
@@ -369,93 +442,117 @@ app.post('/api/draws/:adminCode/reveal', async (req, res) => {
   res.json(await adminView(pool, updated.rows[0]));
 });
 
-// Permettre à quelqu'un de revoir son résultat depuis un autre appareil
+// Permettre à quelqu'un de piocher à nouveau depuis un autre appareil (la personne à gâter ne change pas)
 app.post('/api/draws/:adminCode/participants/:participantId/unlock', async (req, res) => {
   const draw = await getDrawByAdmin(pool, req.params.adminCode);
   await getParticipant(pool, draw.id, req.params.participantId);
-  await query('UPDATE participants SET has_drawn = FALSE, updated_at = now() WHERE id = $1', [
-    req.params.participantId
-  ]);
+  await query(
+    `UPDATE participants SET has_drawn = FALSE, device_hash = NULL, drawn_at = NULL, updated_at = now()
+     WHERE id = $1`,
+    [req.params.participantId]
+  );
   res.json(await adminView(pool, draw));
 });
 
 // ---------- Participants ----------
 
+// État du tirage, tel que le voit cet appareil (meId : la personne pour qui il a pioché)
 app.get('/api/draws/by-public/:publicCode', async (req, res) => {
+  const device = deviceOf(req, res);
   const draw = await getDrawByPublic(pool, req.params.publicCode);
   const participants = await getParticipants(pool, draw.id);
+  const me = participants.find((p) => p.has_drawn && p.device_hash === device);
   res.json({
     ...drawSummary(draw),
-    participants: participants.map((p) => ({
-      id: p.id,
-      name: p.name,
-      photoUrl: p.photo_url,
-      hasDrawn: p.has_drawn
-    }))
+    meId: me ? me.id : null,
+    suggestedId: me || draw.status !== 'ready' ? null : await suggestFor(device, participants),
+    participants: participants.map(publicParticipant)
   });
 });
 
-// Découvrir (ou revoir) la personne à qui l'on offre
+// Piocher : l'appareil est associé au prénom choisi, et lui seul pourra revoir le résultat.
 app.post('/api/draws/:publicCode/draw', async (req, res) => {
   const participantId = req.body?.participantId;
   if (typeof participantId !== 'string') throw new HttpError(400, 'participantId est obligatoire.');
+  const device = deviceOf(req, res);
 
   const result = await withTransaction(async (client) => {
-    const draw = await getDrawByPublic(client, req.params.publicCode);
+    // Verrou sur le tirage : un appareil ne peut pas piocher deux prénoms en même temps.
+    const draw = await getDrawByPublic(client, req.params.publicCode, { lock: true });
     if (draw.status !== 'ready') {
       throw new HttpError(409, "Le tirage n'a pas encore été lancé par l'organisateur.");
     }
-    const participant = await getParticipant(client, draw.id, participantId, { lock: true });
-    const receiverRes = await client.query('SELECT * FROM participants WHERE id = $1', [
-      participant.assigned_participant_id
-    ]);
-    if (receiverRes.rows.length === 0) {
-      throw new HttpError(500, 'Aucune personne assignée à ce participant.');
-    }
-    const receiver = receiverRes.rows[0];
+    const participants = await getParticipants(client, draw.id);
+    const participant = participants.find((p) => p.id === participantId);
+    if (!participant) throw new HttpError(404, 'Participant introuvable.');
 
-    if (!participant.has_drawn) {
-      await client.query(
-        'UPDATE participants SET has_drawn = TRUE, updated_at = now() WHERE id = $1',
-        [participant.id]
+    const mine = participants.find((p) => p.has_drawn && p.device_hash === device);
+    if (mine && mine.id !== participant.id) {
+      throw new HttpError(409, `Cet appareil a déjà servi à piocher pour ${mine.name}.`);
+    }
+    if (participant.has_drawn && participant.device_hash !== device) {
+      throw new HttpError(
+        403,
+        `${participant.name} a déjà pioché sur un autre appareil. Si c'est toi, demande à l'organisateur de te débloquer.`
       );
     }
 
+    const receiver = await getReceiver(client, participant);
+    if (!participant.has_drawn) {
+      await client.query(
+        `UPDATE participants SET has_drawn = TRUE, device_hash = $1, drawn_at = now(), updated_at = now()
+         WHERE id = $2`,
+        [device, participant.id]
+      );
+    }
     return {
       alreadyDrawn: participant.has_drawn,
-      participant: {
-        id: participant.id,
-        name: participant.name,
-        photoUrl: participant.photo_url,
-        wishlist: participant.wishlist || ''
-      },
-      receiver: {
-        id: receiver.id,
-        name: receiver.name,
-        photoUrl: receiver.photo_url,
-        wishlist: receiver.wishlist || ''
-      }
+      participant: personWithWishlist(participant),
+      receiver: personWithWishlist(receiver)
     };
   });
   res.json(result);
 });
 
-// Écrire sa liste d'envies
+// Revoir son secret, depuis l'appareil qui a pioché
+app.get('/api/draws/:publicCode/me', async (req, res) => {
+  const device = deviceOf(req, res);
+  const draw = await getDrawByPublic(pool, req.params.publicCode);
+  const mine = await query(
+    'SELECT * FROM participants WHERE draw_id = $1 AND device_hash = $2 AND has_drawn',
+    [draw.id, device]
+  );
+  if (mine.rows.length === 0) {
+    throw new HttpError(404, "Cet appareil n'a pas encore pioché pour ce tirage.");
+  }
+  const participant = mine.rows[0];
+  const receiver = await getReceiver(pool, participant);
+  res.json({
+    alreadyDrawn: true,
+    participant: personWithWishlist(participant),
+    receiver: personWithWishlist(receiver)
+  });
+});
+
+// Écrire sa liste d'envies (seulement la sienne : celle de la personne qui a pioché sur cet appareil)
 app.put('/api/draws/:publicCode/wishlist', async (req, res) => {
-  const { participantId, wishlist } = req.body || {};
-  if (typeof participantId !== 'string') throw new HttpError(400, 'participantId est obligatoire.');
+  const wishlist = req.body?.wishlist;
   if (typeof wishlist !== 'string') throw new HttpError(400, "Liste d'envies invalide.");
   const text = wishlist.trim();
   if (text.length > WISHLIST_MAX) {
     throw new HttpError(400, `La liste d'envies est limitée à ${WISHLIST_MAX} caractères.`);
   }
 
+  const device = deviceOf(req, res);
   const draw = await getDrawByPublic(pool, req.params.publicCode);
-  await getParticipant(pool, draw.id, participantId);
-  await query('UPDATE participants SET wishlist = $1, updated_at = now() WHERE id = $2', [
-    text || null,
-    participantId
-  ]);
+  const updated = await query(
+    `UPDATE participants SET wishlist = $1, updated_at = now()
+     WHERE draw_id = $2 AND device_hash = $3 AND has_drawn`,
+    [text || null, draw.id, device]
+  );
+  if (updated.rowCount === 0) {
+    throw new HttpError(403, "Pioche d'abord ton prénom pour écrire ta liste d'envies.");
+  }
   res.json({ wishlist: text });
 });
 

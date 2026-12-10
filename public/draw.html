@@ -51,9 +51,9 @@
         <button id="drawBtn" type="button" class="btn btn-primary btn-lg" disabled>🎁 Ouvrir mon cadeau</button>
       </div>
       <p class="fine">
-        Cet appareil restera associé à ton prénom pour ce tirage :
-        tu pourras revenir revoir ton résultat, mais pas celui des autres.
-        Ton prénom est grisé alors que tu as tiré sur un autre appareil ?
+        Ton appareil se souviendra de toi : en revenant sur ce lien, tu arriveras directement au village,
+        où tu pourras revoir ton secret (et seulement le tien).
+        Ton prénom est grisé alors que tu n'as pas encore pioché, ou tu as changé de téléphone ?
         Demande à l'organisateur de le débloquer.
       </p>
     </section>
@@ -68,38 +68,7 @@
       <p class="stage__text" id="stageText">Les lutins mélangent tous les noms…</p>
     </section>
 
-    <section class="card card--result" id="result" hidden>
-      <p class="result__kicker" id="resultKicker">Tu es le Père Noël secret de…</p>
-      <div class="result__avatar" id="receiverAvatar"></div>
-      <h2 class="result__name" id="receiverName"></h2>
-      <p class="result__secret">🤫 Chut ! C'est ton secret.</p>
-      <div class="chips" id="resultChips"></div>
-
-      <div class="wish wish--theirs">
-        <h3>🎁 Les envies de <span id="receiverFirstName"></span></h3>
-        <p class="wish__text" id="theirWishlist"></p>
-      </div>
-
-      <div class="wish">
-        <h3>✍️ Ta liste d'envies</h3>
-        <p class="muted" style="margin-bottom: 10px">Ton Père Noël secret la lira en découvrant ton prénom.</p>
-        <textarea
-          id="myWishlist"
-          class="input"
-          maxlength="1000"
-          rows="4"
-          placeholder="Ex. : un bon livre, du chocolat noir, des chaussettes de Noël ridicules…"
-        ></textarea>
-        <div class="counter" id="wishCounter">0 / 1000</div>
-        <div class="actions">
-          <button id="saveWishlistBtn" type="button" class="btn btn-green">Enregistrer ma liste</button>
-        </div>
-      </div>
-
-      <div class="actions">
-        <button id="backBtn" type="button" class="btn btn-secondary">← Revenir aux prénoms</button>
-      </div>
-    </section>
+    <section class="card card--result" id="result" hidden></section>
   </main>
 </body>
 </html>
