@@ -49,7 +49,10 @@ const els = {
   status: $('villageStatus'),
   hint: $('villageHint'),
   joinCard: $('joinCard'),
+  joinIcon: $('joinIcon'),
+  joinTitle: $('joinTitle'),
   joinText: $('joinText'),
+  joinActions: $('joinActions'),
   joinLink: $('joinLink'),
   secretCard: $('secretCard'),
   secretBtn: $('showSecretBtn'),
@@ -451,7 +454,7 @@ function applyState(fresh, { first = false } = {}) {
   render(residents);
 
   const total = draw.participants.length;
-  if (ready && total > 0 && residents.length === total && !localStorage.getItem(FULL_KEY)) {
+  if (ready && !draw.revealed && total > 0 && residents.length === total && !localStorage.getItem(FULL_KEY)) {
     localStorage.setItem(FULL_KEY, '1');
     setTimeout(() => {
       confetti();
@@ -482,7 +485,8 @@ function render(residents) {
   const total = draw.participants.length;
   const ready = draw.status === 'ready';
   const me = draw.participants.find((p) => p.id === draw.meId);
-  const waiting = ready ? draw.participants.filter((p) => !p.hasDrawn) : [];
+  const full = total > 0 && residents.length === total;
+  const waiting = ready && !draw.revealed ? draw.participants.filter((p) => !p.hasDrawn) : [];
 
   document.title = `Le village · ${draw.title} 🏘️`;
   els.title.textContent = draw.title;
@@ -495,8 +499,9 @@ function render(residents) {
 
   let status;
   if (!ready) status = "⏳ Le tirage n'est pas encore lancé : le village attend ses habitants.";
+  else if (draw.revealed) status = '🎁 Les secrets sont dévoilés : joyeux Noël au village !';
   else if (residents.length === 0) status = '❄️ Le village est encore vide… Qui viendra en premier ?';
-  else if (residents.length === total) status = '🎉 Tout le monde est au village ! Rendez-vous le 25 décembre.';
+  else if (full) status = '🎉 Tout le monde est au village ! Rendez-vous le 25 décembre.';
   else if (me && residents.length === 1) status = "Pour l'instant, il n'y a que toi au village… Les copains arrivent dès qu'ils ont pioché !";
   else status = `🏘️ ${residents.length} sur ${total} au village`;
   els.status.textContent = status;
@@ -509,12 +514,18 @@ function render(residents) {
       : 'Le village de Noël'
   );
 
-  // Rejoindre le village
-  els.joinCard.hidden = !ready || Boolean(me);
+  // Rejoindre le village. Quand tout le monde a pioché, il ne reste rien à piocher : un copain qui ne se
+  // voit pas ici regarde sans doute depuis un autre appareil que celui qui a servi au tirage.
+  els.joinCard.hidden = !ready || Boolean(me) || draw.revealed;
+  els.joinActions.hidden = full;
   els.joinLink.href = `/draw.html?code=${encodeURIComponent(publicCode)}`;
-  els.joinText.textContent = residents.length
-    ? `${listNames(residents.map((p) => p.name))} ${residents.length > 1 ? 'sont déjà là' : 'est déjà là'} ! Pioche ton prénom pour découvrir ton secret… et rejoindre le village avec ta photo.`
-    : 'Pioche ton prénom pour découvrir ton secret… et rejoindre le village avec ta photo.';
+  els.joinIcon.textContent = full ? '👀' : '🎁';
+  els.joinTitle.textContent = full ? 'Tu ne te vois pas au village ?' : 'Rejoins le village !';
+  els.joinText.textContent = full
+    ? "Tout le monde a déjà pioché. Ton personnage t'attend sur l'appareil qui t'a servi à piocher. Si tu l'as changé, l'organisateur peut te débloquer pour que tu pioches à nouveau ici : tu retrouveras la même personne à gâter."
+    : residents.length
+      ? `${listNames(residents.map((p) => p.name))} ${residents.length > 1 ? 'sont déjà là' : 'est déjà là'} ! Pioche ton prénom pour découvrir ton secret… et rejoindre le village avec ta photo.`
+      : 'Pioche ton prénom pour découvrir ton secret… et rejoindre le village avec ta photo.';
 
   // Revoir son secret
   els.secretCard.hidden = !me;
