@@ -35,7 +35,7 @@ Les tables sont créées automatiquement au démarrage (voir [`db/schema.sql`](d
 GitHub héberge le code, mais pas un serveur Node : on utilise **Render** pour le site et **Neon** pour la base.
 
 1. **Base de données — Neon** : créer un compte sur <https://neon.tech>, créer un projet, copier la *connection string*
-   (`postgresql://…?sslmode=require`).
+   (`postgresql://…`), en remplaçant `sslmode=require` par `sslmode=verify-full` à la fin.
 2. **Site — Render** : créer un compte sur <https://render.com> (connexion avec GitHub),
    *New > Blueprint*, choisir ce dépôt. Render lit [`render.yaml`](render.yaml) et demande la valeur de `DATABASE_URL` :
    coller celle de Neon.
