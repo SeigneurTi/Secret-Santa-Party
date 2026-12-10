@@ -9,6 +9,11 @@ const { MIN_PARTICIPANTS, generateAssignment } = require('./lib/assignment');
 const app = express();
 const PORT = process.env.PORT || 3000;
 
+const TITLE_MAX = 120;
+const NAME_MAX = 60;
+const WISHLIST_MAX = 1000;
+const PHOTO_URL_MAX = 500;
+
 // ---------- Postgres ----------
 
 if (!process.env.DATABASE_URL) {
@@ -22,30 +27,41 @@ const pool = new Pool({
   ssl: process.env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: false }
 });
 
-async function query(text, params) {
+function query(text, params) {
   return pool.query(text, params);
 }
 
-// Crée les tables si elles n'existent pas encore.
+async function withTransaction(fn) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await fn(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+// Crée les tables et colonnes manquantes.
 async function migrate() {
   const schema = fs.readFileSync(path.join(__dirname, 'db', 'schema.sql'), 'utf8');
   await pool.query(schema);
 }
 
-// ---------- Uploads (stockés en base) ----------
+// ---------- Helpers ----------
 
-const upload = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: 2 * 1024 * 1024 },
-  fileFilter: (req, file, cb) => cb(null, /^image\/(png|jpeg|webp|gif)$/.test(file.mimetype))
-});
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
 
-app.use(express.json());
-app.use(express.static(path.join(__dirname, 'public')));
-
-// ---------- Helpers: IDs & Codes ----------
-
-function randomId(prefix = 'd') {
+function randomId(prefix) {
   return `${prefix}_${randomBytes(8).toString('hex')}`;
 }
 
@@ -53,466 +69,458 @@ function randomCode() {
   return randomBytes(15).toString('base64url');
 }
 
-// ---------- API routes ----------
-
-app.get('/api/health', async (req, res) => {
-  try {
-    await query('SELECT 1');
-    res.json({ status: 'ok', db: 'ok', timestamp: new Date().toISOString() });
-  } catch (err) {
-    console.error('Healthcheck DB error', err);
-    res.status(500).json({ status: 'error', db: 'error', error: err.message });
+function parseTitle(title) {
+  if (typeof title !== 'string' || !title.trim()) {
+    throw new HttpError(400, 'Le nom du tirage est obligatoire.');
   }
-});
+  return title.trim().slice(0, TITLE_MAX);
+}
 
-// Upload d'une photo (admin)
-app.post('/api/upload-photo', upload.single('photo'), async (req, res) => {
-  if (!req.file) {
-    return res.status(400).json({ error: 'Aucune image reçue (PNG, JPEG, WebP ou GIF, 2 Mo max).' });
+function parseBudget(budget) {
+  if (budget === undefined || budget === null || budget === '') return null;
+  const value = Number(budget);
+  if (!Number.isFinite(value) || value < 0 || value > 1_000_000) {
+    throw new HttpError(400, 'Budget invalide.');
   }
-  const id = randomId('ph');
-  try {
-    await query('INSERT INTO photos (id, content_type, data) VALUES ($1, $2, $3)', [
-      id,
-      req.file.mimetype,
-      req.file.buffer
-    ]);
-    res.json({ url: `/photos/${id}` });
-  } catch (err) {
-    console.error('Error saving photo', err);
-    res.status(500).json({ error: "Erreur lors de l'enregistrement de la photo." });
-  }
-});
+  return value;
+}
 
-// Servir une photo stockée en base
-app.get('/photos/:id', async (req, res) => {
-  try {
-    const result = await query('SELECT content_type, data FROM photos WHERE id = $1', [req.params.id]);
-    if (result.rows.length === 0) return res.status(404).end();
-    res.set('Content-Type', result.rows[0].content_type);
-    res.set('Cache-Control', 'public, max-age=31536000, immutable');
-    res.send(result.rows[0].data);
-  } catch (err) {
-    console.error('Error reading photo', err);
-    res.status(500).end();
-  }
-});
+// N'accepte que nos propres photos ou des adresses https, pour éviter les URL piégées.
+function parsePhotoUrl(url) {
+  if (typeof url !== 'string') return null;
+  const trimmed = url.trim().slice(0, PHOTO_URL_MAX);
+  if (/^\/(photos|uploads)\/[\w.-]+$/.test(trimmed) || /^https:\/\//.test(trimmed)) return trimmed;
+  return null;
+}
 
-// Créer un nouveau tirage
-app.post('/api/draws', async (req, res) => {
-  const { title, budget } = req.body || {};
-  if (!title || typeof title !== 'string' || !title.trim()) {
-    return res.status(400).json({ error: 'Le titre du tirage est obligatoire.' });
-  }
+function toNumber(value) {
+  return value == null ? null : Number(value);
+}
 
-  const id = randomId('draw');
-  const adminCode = randomCode();
-  const publicCode = randomCode();
-  const now = new Date().toISOString();
+function drawSummary(draw) {
+  return {
+    id: draw.id,
+    title: draw.title,
+    budget: toNumber(draw.budget),
+    status: draw.status,
+    revealed: draw.revealed_at != null,
+    year: new Date(draw.created_at).getFullYear()
+  };
+}
 
-  try {
-    await query(
-      `
-      INSERT INTO draws (id, title, budget, admin_code, public_code, status, created_at, updated_at)
-      VALUES ($1, $2, $3, $4, $5, 'draft', $6, $6)
-    `,
-      [id, title.trim(), budget != null && budget !== '' ? Number(budget) : null, adminCode, publicCode, now]
-    );
+async function getDraw(db, column, code, { lock = false } = {}) {
+  const res = await db.query(
+    `SELECT * FROM draws WHERE ${column} = $1${lock ? ' FOR UPDATE' : ''}`,
+    [code]
+  );
+  if (res.rows.length === 0) throw new HttpError(404, 'Tirage introuvable.');
+  return res.rows[0];
+}
 
-    res.json({
-      id,
-      title: title.trim(),
-      budget: budget != null && budget !== '' ? Number(budget) : null,
-      adminCode,
-      publicCode
-    });
-  } catch (err) {
-    console.error('Error creating draw', err);
-    res.status(500).json({ error: 'Erreur lors de la création du tirage.' });
-  }
-});
+const getDrawByAdmin = (db, code, opts) => getDraw(db, 'admin_code', code, opts);
+const getDrawByPublic = (db, code, opts) => getDraw(db, 'public_code', code, opts);
 
-// Récupérer un tirage via adminCode (détails complets)
-app.get('/api/draws/by-admin/:adminCode', async (req, res) => {
-  const { adminCode } = req.params;
-  try {
-    const drawRes = await query('SELECT * FROM draws WHERE admin_code = $1', [adminCode]);
-    if (drawRes.rows.length === 0) {
-      return res.status(404).json({ error: 'Tirage introuvable.' });
-    }
-    const draw = drawRes.rows[0];
+async function getParticipants(db, drawId) {
+  const res = await db.query(
+    'SELECT * FROM participants WHERE draw_id = $1 ORDER BY created_at, name',
+    [drawId]
+  );
+  return res.rows;
+}
 
-    const participantsRes = await query(
-      'SELECT * FROM participants WHERE draw_id = $1 ORDER BY created_at ASC',
-      [draw.id]
-    );
-    const participants = participantsRes.rows;
+async function getParticipant(db, drawId, participantId, { lock = false } = {}) {
+  const res = await db.query(
+    `SELECT * FROM participants WHERE id = $1 AND draw_id = $2${lock ? ' FOR UPDATE' : ''}`,
+    [participantId, drawId]
+  );
+  if (res.rows.length === 0) throw new HttpError(404, 'Participant introuvable.');
+  return res.rows[0];
+}
 
-    res.json({
-      id: draw.id,
-      title: draw.title,
-      budget: draw.budget,
-      adminCode: draw.admin_code,
-      publicCode: draw.public_code,
-      status: draw.status,
-      participants: participants.map((p) => ({
-        id: p.id,
-        name: p.name,
-        photoUrl: p.photo_url,
-        assignedParticipantId: p.assigned_participant_id,
-        hasDrawn: p.has_drawn,
-        createdAt: p.created_at,
-        updatedAt: p.updated_at
-      }))
-    });
-  } catch (err) {
-    console.error('Error get draw by admin', err);
-    res.status(500).json({ error: 'Erreur lors de la récupération du tirage.' });
-  }
-});
-
-// Ajouter / remplacer les participants via adminCode
-app.post('/api/draws/:adminCode/participants', async (req, res) => {
-  const { adminCode } = req.params;
-  const { participants } = req.body || {};
-
-  if (!Array.isArray(participants) || participants.length < MIN_PARTICIPANTS) {
-    return res.status(400).json({
-      error: `Merci de fournir au moins ${MIN_PARTICIPANTS} participants.`
-    });
-  }
-
-  const cleaned = participants
-    .map((p) => ({
-      name: (p.name || '').toString().trim(),
-      photoUrl: (p.photoUrl || '').toString().trim()
-    }))
-    .filter((p) => p.name.length > 0);
-
-  if (cleaned.length < MIN_PARTICIPANTS) {
-    return res.status(400).json({
-      error: `Merci de fournir au moins ${MIN_PARTICIPANTS} participants avec un nom non vide.`
-    });
-  }
-
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-
-    const drawRes = await client.query('SELECT * FROM draws WHERE admin_code = $1 FOR UPDATE', [
-      adminCode
-    ]);
-    if (drawRes.rows.length === 0) {
-      await client.query('ROLLBACK');
-      return res.status(404).json({ error: 'Tirage introuvable.' });
-    }
-    const draw = drawRes.rows[0];
-
-    // Supprimer les participants existants
-    await client.query('DELETE FROM participants WHERE draw_id = $1', [draw.id]);
-
-    const now = new Date().toISOString();
-
-    // Insérer les nouveaux participants
-    const inserted = [];
-    for (const p of cleaned) {
-      const pid = randomId('p');
-      await client.query(
-        `
-        INSERT INTO participants (id, draw_id, name, photo_url, has_drawn, created_at, updated_at)
-        VALUES ($1, $2, $3, $4, FALSE, $5, $5)
-      `,
-        [pid, draw.id, p.name, p.photoUrl || null, now]
-      );
-      inserted.push({
-        id: pid,
-        name: p.name,
-        photoUrl: p.photoUrl || null,
-        assignedParticipantId: null,
-        hasDrawn: false,
-        createdAt: now,
-        updatedAt: now
-      });
-    }
-
-    // Repasse le tirage en draft
-    await client.query(
-      'UPDATE draws SET status = $1, updated_at = $2 WHERE id = $3',
-      ['draft', now, draw.id]
-    );
-
-    await client.query('COMMIT');
-
-    res.json({
-      id: draw.id,
-      title: draw.title,
-      budget: draw.budget,
-      status: 'draft',
-      participants: inserted
-    });
-  } catch (err) {
-    await client.query('ROLLBACK');
-    console.error('Error set participants', err);
-    res.status(500).json({ error: "Erreur lors de l'enregistrement des participants." });
-  } finally {
-    client.release();
-  }
-});
-
-// Lancer le tirage (générer le dérangement)
-app.post('/api/draws/:adminCode/start', async (req, res) => {
-  const { adminCode } = req.params;
-  const client = await pool.connect();
-
-  try {
-    await client.query('BEGIN');
-
-    const drawRes = await client.query('SELECT * FROM draws WHERE admin_code = $1 FOR UPDATE', [
-      adminCode
-    ]);
-    if (drawRes.rows.length === 0) {
-      await client.query('ROLLBACK');
-      return res.status(404).json({ error: 'Tirage introuvable.' });
-    }
-    const draw = drawRes.rows[0];
-
-    const participantsRes = await client.query(
-      'SELECT id FROM participants WHERE draw_id = $1 ORDER BY created_at ASC',
-      [draw.id]
-    );
-    const ids = participantsRes.rows.map((r) => r.id);
-
-    if (ids.length < MIN_PARTICIPANTS) {
-      await client.query('ROLLBACK');
-      return res.status(400).json({
-        error: `Il faut au moins ${MIN_PARTICIPANTS} participants pour lancer le tirage.`
-      });
-    }
-
-    const derangementMap = generateAssignment(ids);
-    const now = new Date().toISOString();
-
-    // Appliquer les attributions
-    for (const pid of ids) {
-      const assignedId = derangementMap[pid] || null;
-      await client.query(
-        `
-        UPDATE participants
-        SET assigned_participant_id = $1,
-            has_drawn = FALSE,
-            updated_at = $2
-        WHERE id = $3
-      `,
-        [assignedId, now, pid]
-      );
-    }
-
-    await client.query(
-      'UPDATE draws SET status = $1, updated_at = $2 WHERE id = $3',
-      ['ready', now, draw.id]
-    );
-
-    await client.query('COMMIT');
-
-    res.json({
-      id: draw.id,
-      title: draw.title,
-      budget: draw.budget,
-      status: 'ready',
-      publicCode: draw.public_code
-    });
-  } catch (err) {
-    await client.query('ROLLBACK');
-    console.error('Error start draw', err);
-    res.status(500).json({ error: err.message || 'Erreur lors du tirage.' });
-  } finally {
-    client.release();
-  }
-});
-
-// Réinitialiser le tirage (garder les participants mais enlever les attributions)
-app.post('/api/draws/:adminCode/reset', async (req, res) => {
-  const { adminCode } = req.params;
-  const client = await pool.connect();
-
-  try {
-    await client.query('BEGIN');
-
-    const drawRes = await client.query('SELECT * FROM draws WHERE admin_code = $1 FOR UPDATE', [
-      adminCode
-    ]);
-    if (drawRes.rows.length === 0) {
-      await client.query('ROLLBACK');
-      return res.status(404).json({ error: 'Tirage introuvable.' });
-    }
-    const draw = drawRes.rows[0];
-
-    const participantsCountRes = await client.query(
-      'SELECT COUNT(*) FROM participants WHERE draw_id = $1',
-      [draw.id]
-    );
-    const count = Number(participantsCountRes.rows[0].count || 0);
-    if (count < 2) {
-      await client.query('ROLLBACK');
-      return res.status(400).json({
-        error: 'Il faut au moins 2 participants pour réinitialiser le tirage.'
-      });
-    }
-
-    const now = new Date().toISOString();
-
-    await client.query(
-      `
-      UPDATE participants
-      SET assigned_participant_id = NULL,
-          has_drawn = FALSE,
-          updated_at = $1
-      WHERE draw_id = $2
-    `,
-      [now, draw.id]
-    );
-
-    await client.query(
-      'UPDATE draws SET status = $1, updated_at = $2 WHERE id = $3',
-      ['draft', now, draw.id]
-    );
-
-    await client.query('COMMIT');
-
-    res.json({
-      id: draw.id,
-      title: draw.title,
-      budget: draw.budget,
-      status: 'draft'
-    });
-  } catch (err) {
-    await client.query('ROLLBACK');
-    console.error('Error reset draw', err);
-    res.status(500).json({ error: 'Erreur lors de la réinitialisation du tirage.' });
-  } finally {
-    client.release();
-  }
-});
-
-// Récupérer le tirage pour les participants via publicCode (données limitées)
-app.get('/api/draws/by-public/:publicCode', async (req, res) => {
-  const { publicCode } = req.params;
-  try {
-    const drawRes = await query('SELECT * FROM draws WHERE public_code = $1', [publicCode]);
-    if (drawRes.rows.length === 0) {
-      return res.status(404).json({ error: 'Tirage introuvable.' });
-    }
-    const draw = drawRes.rows[0];
-
-    const participantsRes = await query(
-      'SELECT * FROM participants WHERE draw_id = $1 ORDER BY created_at ASC',
-      [draw.id]
-    );
-    const participants = participantsRes.rows.map((p) => ({
+// Vue organisateur : jamais les attributions, pour que l'organisateur garde la surprise lui aussi.
+async function adminView(db, draw) {
+  const participants = await getParticipants(db, draw.id);
+  return {
+    ...drawSummary(draw),
+    adminCode: draw.admin_code,
+    publicCode: draw.public_code,
+    participants: participants.map((p) => ({
       id: p.id,
       name: p.name,
       photoUrl: p.photo_url,
       hasDrawn: p.has_drawn
-    }));
+    }))
+  };
+}
 
-    res.json({
-      id: draw.id,
-      title: draw.title,
-      budget: draw.budget,
-      status: draw.status,
-      participants
-    });
-  } catch (err) {
-    console.error('Error get draw by public', err);
-    res.status(500).json({ error: 'Erreur lors du chargement du tirage.' });
-  }
+// ---------- Middlewares ----------
+
+app.disable('x-powered-by');
+app.use(express.json());
+app.use(express.static(path.join(__dirname, 'public')));
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 2 * 1024 * 1024 },
+  fileFilter: (req, file, cb) => cb(null, /^image\/(png|jpeg|webp|gif)$/.test(file.mimetype))
 });
 
-// Faire / revoir le tirage pour un participant via publicCode
-app.post('/api/draws/:publicCode/draw', async (req, res) => {
-  const { publicCode } = req.params;
-  const { participantId } = req.body || {};
+// ---------- Santé ----------
 
-  if (!participantId) {
-    return res.status(400).json({ error: 'participantId est obligatoire.' });
+app.get('/api/health', async (req, res) => {
+  await query('SELECT 1');
+  res.json({ status: 'ok', db: 'ok', timestamp: new Date().toISOString() });
+});
+
+// ---------- Photos ----------
+
+// Envoi d'une photo : réservé à l'organisateur d'un tirage.
+app.post('/api/draws/:adminCode/photos', upload.single('photo'), async (req, res) => {
+  await getDrawByAdmin(pool, req.params.adminCode);
+  if (!req.file) {
+    throw new HttpError(400, 'Aucune image reçue (PNG, JPEG, WebP ou GIF, 2 Mo max).');
+  }
+  const id = randomId('ph');
+  await query('INSERT INTO photos (id, content_type, data) VALUES ($1, $2, $3)', [
+    id,
+    req.file.mimetype,
+    req.file.buffer
+  ]);
+  res.json({ url: `/photos/${id}` });
+});
+
+app.get('/photos/:id', async (req, res) => {
+  const result = await query('SELECT content_type, data FROM photos WHERE id = $1', [req.params.id]);
+  if (result.rows.length === 0) return res.status(404).end();
+  res.set('Content-Type', result.rows[0].content_type);
+  res.set('Cache-Control', 'public, max-age=31536000, immutable');
+  res.send(result.rows[0].data);
+});
+
+// ---------- Organisateur ----------
+
+// Créer un tirage
+app.post('/api/draws', async (req, res) => {
+  const title = parseTitle(req.body?.title);
+  const budget = parseBudget(req.body?.budget);
+  const id = randomId('draw');
+  const adminCode = randomCode();
+  const publicCode = randomCode();
+
+  await query(
+    `INSERT INTO draws (id, title, budget, admin_code, public_code, status, created_at, updated_at)
+     VALUES ($1, $2, $3, $4, $5, 'draft', now(), now())`,
+    [id, title, budget, adminCode, publicCode]
+  );
+  res.status(201).json({ id, title, budget, adminCode, publicCode, status: 'draft' });
+});
+
+app.get('/api/draws/by-admin/:adminCode', async (req, res) => {
+  const draw = await getDrawByAdmin(pool, req.params.adminCode);
+  res.json(await adminView(pool, draw));
+});
+
+// Modifier le nom et le budget
+app.patch('/api/draws/:adminCode', async (req, res) => {
+  const title = parseTitle(req.body?.title);
+  const budget = parseBudget(req.body?.budget);
+  const draw = await getDrawByAdmin(pool, req.params.adminCode);
+  const updated = await query(
+    'UPDATE draws SET title = $1, budget = $2, updated_at = now() WHERE id = $3 RETURNING *',
+    [title, budget, draw.id]
+  );
+  res.json(await adminView(pool, updated.rows[0]));
+});
+
+// Enregistrer les participants.
+// Ceux qui ont un id existant sont mis à jour (nom, photo) sans toucher au tirage ;
+// ajouter ou retirer quelqu'un n'est possible que tant que le tirage n'est pas lancé.
+app.post('/api/draws/:adminCode/participants', async (req, res) => {
+  const list = req.body?.participants;
+  if (!Array.isArray(list)) throw new HttpError(400, 'Liste de participants manquante.');
+
+  const seenIds = new Set();
+  const cleaned = list
+    .map((p) => ({
+      id: typeof p?.id === 'string' ? p.id : null,
+      name: String(p?.name ?? '').trim().slice(0, NAME_MAX),
+      photoUrl: parsePhotoUrl(p?.photoUrl)
+    }))
+    .filter((p) => p.name.length > 0)
+    .map((p) => {
+      if (p.id && seenIds.has(p.id)) return { ...p, id: null };
+      if (p.id) seenIds.add(p.id);
+      return p;
+    });
+
+  if (cleaned.length < MIN_PARTICIPANTS) {
+    throw new HttpError(400, `Il faut au moins ${MIN_PARTICIPANTS} participants avec un nom.`);
+  }
+  const names = new Set();
+  for (const p of cleaned) {
+    const key = p.name.toLocaleLowerCase('fr');
+    if (names.has(key)) throw new HttpError(400, `Deux participants s'appellent « ${p.name} ».`);
+    names.add(key);
   }
 
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
+  const view = await withTransaction(async (client) => {
+    const draw = await getDrawByAdmin(client, req.params.adminCode, { lock: true });
+    const existing = (await getParticipants(client, draw.id)).map((p) => p.id);
+    const existingIds = new Set(existing);
 
-    const drawRes = await client.query('SELECT * FROM draws WHERE public_code = $1 FOR UPDATE', [
-      publicCode
-    ]);
-    if (drawRes.rows.length === 0) {
-      await client.query('ROLLBACK');
-      return res.status(404).json({ error: 'Tirage introuvable.' });
+    const kept = cleaned.filter((p) => p.id && existingIds.has(p.id));
+    const added = cleaned.filter((p) => !p.id || !existingIds.has(p.id));
+    const keptIds = new Set(kept.map((p) => p.id));
+    const removed = existing.filter((id) => !keptIds.has(id));
+
+    if (draw.status !== 'draft' && (added.length > 0 || removed.length > 0)) {
+      throw new HttpError(
+        409,
+        'Le tirage est déjà lancé : réinitialise-le pour ajouter ou retirer des participants.'
+      );
     }
-    const draw = drawRes.rows[0];
 
+    for (const p of kept) {
+      await client.query(
+        'UPDATE participants SET name = $1, photo_url = $2, updated_at = now() WHERE id = $3',
+        [p.name, p.photoUrl, p.id]
+      );
+    }
+    if (removed.length > 0) {
+      await client.query('DELETE FROM participants WHERE id = ANY($1)', [removed]);
+    }
+    for (const p of added) {
+      await client.query(
+        `INSERT INTO participants (id, draw_id, name, photo_url, has_drawn, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, FALSE, clock_timestamp(), clock_timestamp())`,
+        [randomId('p'), draw.id, p.name, p.photoUrl]
+      );
+    }
+    await client.query('UPDATE draws SET updated_at = now() WHERE id = $1', [draw.id]);
+    return adminView(client, draw);
+  });
+
+  res.json(view);
+});
+
+// Lancer le tirage
+app.post('/api/draws/:adminCode/start', async (req, res) => {
+  const view = await withTransaction(async (client) => {
+    const draw = await getDrawByAdmin(client, req.params.adminCode, { lock: true });
+    if (draw.status === 'ready') {
+      throw new HttpError(409, 'Le tirage est déjà lancé. Réinitialise-le pour recommencer.');
+    }
+    const ids = (await getParticipants(client, draw.id)).map((p) => p.id);
+    if (ids.length < MIN_PARTICIPANTS) {
+      throw new HttpError(400, `Il faut au moins ${MIN_PARTICIPANTS} participants pour lancer le tirage.`);
+    }
+
+    const assignment = generateAssignment(ids);
+    for (const id of ids) {
+      await client.query(
+        `UPDATE participants
+         SET assigned_participant_id = $1, has_drawn = FALSE, updated_at = now()
+         WHERE id = $2`,
+        [assignment[id], id]
+      );
+    }
+    const updated = await client.query(
+      `UPDATE draws SET status = 'ready', revealed_at = NULL, updated_at = now()
+       WHERE id = $1 RETURNING *`,
+      [draw.id]
+    );
+    return adminView(client, updated.rows[0]);
+  });
+  res.json(view);
+});
+
+// Réinitialiser : on garde les participants, on efface les attributions
+app.post('/api/draws/:adminCode/reset', async (req, res) => {
+  const view = await withTransaction(async (client) => {
+    const draw = await getDrawByAdmin(client, req.params.adminCode, { lock: true });
+    await client.query(
+      `UPDATE participants
+       SET assigned_participant_id = NULL, has_drawn = FALSE, updated_at = now()
+       WHERE draw_id = $1`,
+      [draw.id]
+    );
+    const updated = await client.query(
+      `UPDATE draws SET status = 'draft', revealed_at = NULL, updated_at = now()
+       WHERE id = $1 RETURNING *`,
+      [draw.id]
+    );
+    return adminView(client, updated.rows[0]);
+  });
+  res.json(view);
+});
+
+// Rendre les résultats publics dans les archives (ou les masquer à nouveau)
+app.post('/api/draws/:adminCode/reveal', async (req, res) => {
+  const revealed = req.body?.revealed !== false;
+  const draw = await getDrawByAdmin(pool, req.params.adminCode);
+  if (revealed && draw.status !== 'ready') {
+    throw new HttpError(409, 'Lance le tirage avant de dévoiler les résultats.');
+  }
+  const updated = await query(
+    `UPDATE draws SET revealed_at = ${revealed ? 'now()' : 'NULL'}, updated_at = now()
+     WHERE id = $1 RETURNING *`,
+    [draw.id]
+  );
+  res.json(await adminView(pool, updated.rows[0]));
+});
+
+// Permettre à quelqu'un de revoir son résultat depuis un autre appareil
+app.post('/api/draws/:adminCode/participants/:participantId/unlock', async (req, res) => {
+  const draw = await getDrawByAdmin(pool, req.params.adminCode);
+  await getParticipant(pool, draw.id, req.params.participantId);
+  await query('UPDATE participants SET has_drawn = FALSE, updated_at = now() WHERE id = $1', [
+    req.params.participantId
+  ]);
+  res.json(await adminView(pool, draw));
+});
+
+// ---------- Participants ----------
+
+app.get('/api/draws/by-public/:publicCode', async (req, res) => {
+  const draw = await getDrawByPublic(pool, req.params.publicCode);
+  const participants = await getParticipants(pool, draw.id);
+  res.json({
+    ...drawSummary(draw),
+    participants: participants.map((p) => ({
+      id: p.id,
+      name: p.name,
+      photoUrl: p.photo_url,
+      hasDrawn: p.has_drawn
+    }))
+  });
+});
+
+// Découvrir (ou revoir) la personne à qui l'on offre
+app.post('/api/draws/:publicCode/draw', async (req, res) => {
+  const participantId = req.body?.participantId;
+  if (typeof participantId !== 'string') throw new HttpError(400, 'participantId est obligatoire.');
+
+  const result = await withTransaction(async (client) => {
+    const draw = await getDrawByPublic(client, req.params.publicCode);
     if (draw.status !== 'ready') {
-      await client.query('ROLLBACK');
-      return res.status(400).json({ error: 'Le tirage n’est pas encore prêt.' });
+      throw new HttpError(409, "Le tirage n'a pas encore été lancé par l'organisateur.");
     }
-
-    const participantRes = await client.query(
-      'SELECT * FROM participants WHERE id = $1 AND draw_id = $2 FOR UPDATE',
-      [participantId, draw.id]
-    );
-    if (participantRes.rows.length === 0) {
-      await client.query('ROLLBACK');
-      return res.status(404).json({ error: 'Participant introuvable.' });
-    }
-    const participant = participantRes.rows[0];
-
-    const receiverRes = await client.query(
-      'SELECT * FROM participants WHERE id = $1',
-      [participant.assigned_participant_id]
-    );
+    const participant = await getParticipant(client, draw.id, participantId, { lock: true });
+    const receiverRes = await client.query('SELECT * FROM participants WHERE id = $1', [
+      participant.assigned_participant_id
+    ]);
     if (receiverRes.rows.length === 0) {
-      await client.query('ROLLBACK');
-      return res.status(500).json({ error: 'Aucune personne assignée à ce participant.' });
+      throw new HttpError(500, 'Aucune personne assignée à ce participant.');
     }
     const receiver = receiverRes.rows[0];
 
-    const alreadyDrawn = participant.has_drawn;
-
-    if (!alreadyDrawn) {
-      const now = new Date().toISOString();
+    if (!participant.has_drawn) {
       await client.query(
-        'UPDATE participants SET has_drawn = TRUE, updated_at = $1 WHERE id = $2',
-        [now, participant.id]
+        'UPDATE participants SET has_drawn = TRUE, updated_at = now() WHERE id = $1',
+        [participant.id]
       );
-      await client.query('UPDATE draws SET updated_at = $1 WHERE id = $2', [now, draw.id]);
     }
 
-    await client.query('COMMIT');
-
-    res.json({
-      alreadyDrawn,
+    return {
+      alreadyDrawn: participant.has_drawn,
       participant: {
         id: participant.id,
         name: participant.name,
-        photoUrl: participant.photo_url
+        photoUrl: participant.photo_url,
+        wishlist: participant.wishlist || ''
       },
       receiver: {
         id: receiver.id,
         name: receiver.name,
-        photoUrl: receiver.photo_url
+        photoUrl: receiver.photo_url,
+        wishlist: receiver.wishlist || ''
       }
-    });
-  } catch (err) {
-    await client.query('ROLLBACK');
-    console.error('Error participant draw', err);
-    res.status(500).json({ error: 'Erreur lors du tirage.' });
-  } finally {
-    client.release();
-  }
+    };
+  });
+  res.json(result);
 });
 
-// Fallback: renvoyer index.html
+// Écrire sa liste d'envies
+app.put('/api/draws/:publicCode/wishlist', async (req, res) => {
+  const { participantId, wishlist } = req.body || {};
+  if (typeof participantId !== 'string') throw new HttpError(400, 'participantId est obligatoire.');
+  if (typeof wishlist !== 'string') throw new HttpError(400, "Liste d'envies invalide.");
+  const text = wishlist.trim();
+  if (text.length > WISHLIST_MAX) {
+    throw new HttpError(400, `La liste d'envies est limitée à ${WISHLIST_MAX} caractères.`);
+  }
+
+  const draw = await getDrawByPublic(pool, req.params.publicCode);
+  await getParticipant(pool, draw.id, participantId);
+  await query('UPDATE participants SET wishlist = $1, updated_at = now() WHERE id = $2', [
+    text || null,
+    participantId
+  ]);
+  res.json({ wishlist: text });
+});
+
+// ---------- Archives publiques ----------
+
+app.get('/api/archives', async (req, res) => {
+  const draws = (
+    await query(
+      `SELECT * FROM draws
+       WHERE revealed_at IS NOT NULL AND status = 'ready'
+       ORDER BY created_at DESC`
+    )
+  ).rows;
+  if (draws.length === 0) return res.json([]);
+
+  const participants = (
+    await query(
+      `SELECT id, draw_id, name, photo_url, assigned_participant_id FROM participants
+       WHERE draw_id = ANY($1) ORDER BY created_at, name`,
+      [draws.map((d) => d.id)]
+    )
+  ).rows;
+
+  res.json(
+    draws.map((draw) => ({
+      ...drawSummary(draw),
+      participants: participants
+        .filter((p) => p.draw_id === draw.id)
+        .map((p) => ({
+          id: p.id,
+          name: p.name,
+          photoUrl: p.photo_url,
+          giftTo: p.assigned_participant_id
+        }))
+    }))
+  );
+});
+
+// ---------- Fin de chaîne ----------
+
+app.use('/api', (req, res) => {
+  res.status(404).json({ error: 'Route inconnue.' });
+});
+
+// Les autres adresses renvoient vers l'accueil
 app.get('/{*splat}', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
+});
+
+// Erreurs : message lisible pour l'utilisateur, détail technique dans les logs.
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  if (err instanceof HttpError) {
+    return res.status(err.status).json({ error: err.message });
+  }
+  if (err instanceof multer.MulterError) {
+    const message =
+      err.code === 'LIMIT_FILE_SIZE' ? 'Image trop lourde (2 Mo maximum).' : "Envoi d'image invalide.";
+    return res.status(400).json({ error: message });
+  }
+  if (err.type === 'entity.parse.failed') {
+    return res.status(400).json({ error: 'Requête invalide.' });
+  }
+  console.error(`${req.method} ${req.originalUrl}`, err);
+  res.status(500).json({ error: 'Erreur du serveur, réessaie dans un instant.' });
 });
 
 migrate()

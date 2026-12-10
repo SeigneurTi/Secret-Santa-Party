@@ -2,181 +2,104 @@
 <html lang="fr">
 <head>
   <meta charset="UTF-8" />
-  <title>Père Noël Secret - Tirage</title>
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <link rel="stylesheet" href="styles.css" />
-  <style>
-    /* Styles spécifiques à la page de tirage (cartes participants) */
-
-    .participants-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-      gap: 12px;
-      margin-top: 10px;
-    }
-
-    .participant-card {
-      border: 1px solid #e5e7eb;
-      border-radius: 16px;
-      padding: 12px 8px;
-      background: #f9fafb;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 8px;
-      cursor: pointer;
-      transition: transform 0.08s ease, box-shadow 0.08s ease, border-color 0.08s ease,
-        opacity 0.08s ease;
-      width: 100%;
-      box-sizing: border-box;
-    }
-
-    .participant-card:disabled {
-      cursor: not-allowed;
-    }
-
-    .participant-card__photo {
-      width: 72px;
-      height: 72px;
-      border-radius: 999px;
-      object-fit: cover;
-      border: 1px solid #e5e7eb;
-      background: #e5e7eb;
-    }
-
-    .participant-card__initials {
-      width: 72px;
-      height: 72px;
-      border-radius: 999px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      background: #e5e7eb;
-      font-weight: 600;
-      font-size: 1rem;
-      color: #4b5563;
-    }
-
-    .participant-card__name {
-      font-size: 0.95rem;
-      font-weight: 600;
-      color: #111827;
-      text-align: center;
-    }
-
-    .participant-card__tag {
-      font-size: 0.75rem;
-      color: #6b7280;
-      text-align: center;
-    }
-
-    .participant-card--selected {
-      border-color: #ef4444;
-      background: #fee2e2;
-      box-shadow: 0 8px 18px rgba(239, 68, 68, 0.3);
-      transform: translateY(-1px);
-    }
-
-    .participant-card--locked-other {
-      opacity: 0.4;
-      cursor: not-allowed;
-    }
-
-    /* Photo du destinataire dans la carte de résultat */
-
-    .receiver-photo {
-      width: 96px;
-      height: 96px;
-      border-radius: 999px;
-      object-fit: cover;
-      border: 2px solid #fecaca;
-      background: #fee2e2;
-      display: block;
-      margin: 8px auto 8px;
-    }
-  </style>
+  <title>Père Noël Secret · Ton tirage 🎁</title>
+  <meta name="description" content="Touche ton prénom et découvre la personne que tu vas gâter cette année." />
+  <meta name="theme-color" content="#061027" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="🎅 Père Noël Secret : c'est l'heure du tirage !" />
+  <meta property="og:description" content="Touche ton prénom et découvre la personne que tu vas gâter cette année." />
+  <meta property="og:image" content="https://secret-santa-party.onrender.com/img/og.jpg" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <link rel="icon" href="/img/favicon.svg" type="image/svg+xml" />
+  <link rel="preload" href="/fonts/fredoka.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="/fonts/mountains-of-christmas-700.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="/styles.css" />
+  <script type="module" src="/js/draw.js"></script>
 </head>
 <body>
-  <div class="app">
-    <h1 id="drawTitle">Tirage en cours...</h1>
-    <div class="subtitle">
-      Choisis ta carte, laisse les lutins mélanger, et découvre à qui tu dois faire un cadeau.
+  <main class="page">
+    <header class="page-head">
+      <p class="kicker">🎅 Père Noël Secret</p>
+      <h1 class="page-title" id="drawTitle">Les lutins arrivent…</h1>
+      <div class="chips" id="drawChips"></div>
+    </header>
+
+    <div class="banner" id="revealedBanner" hidden>
+      <span>📜 Les secrets de ce tirage ont été dévoilés !</span>
+      <a id="revealedLink" href="/archives.html">Voir qui offrait à qui →</a>
     </div>
 
-    <div id="drawError" class="section hidden">
-      <div class="card">
-        <div class="card-title">Erreur</div>
-        <div class="card-main">Tirage introuvable</div>
-        <div class="card-sub">
-          Vérifie que tu utilises bien le lien envoyé par l’organisateur.
-        </div>
+    <section class="card waiting" id="errorCard" hidden>
+      <div class="waiting__icon" aria-hidden="true">🧭</div>
+      <h2 style="justify-content: center">Tirage introuvable</h2>
+      <p class="muted" id="errorText">Vérifie que tu utilises bien le lien envoyé par l'organisateur.</p>
+    </section>
+
+    <section class="card waiting" id="waitingCard" hidden>
+      <div class="waiting__icon" aria-hidden="true">⏳</div>
+      <h2 style="justify-content: center">Patience, petit lutin !</h2>
+      <p class="muted">L'organisateur n'a pas encore lancé le tirage. Reviens un peu plus tard !</p>
+    </section>
+
+    <section class="card" id="chooser" hidden>
+      <h2><span class="h-icon" aria-hidden="true">🙋</span> Qui es-tu ?</h2>
+      <p class="muted">Touche ton prénom, puis ouvre ton cadeau pour découvrir la personne que tu vas gâter.</p>
+      <div class="baubles" id="grid"></div>
+      <div class="actions draw-actions">
+        <button id="drawBtn" type="button" class="btn btn-primary btn-lg" disabled>🎁 Ouvrir mon cadeau</button>
       </div>
-    </div>
+      <p class="fine">
+        Cet appareil restera associé à ton prénom pour ce tirage :
+        tu pourras revenir revoir ton résultat, mais pas celui des autres.
+        Ton prénom est grisé alors que tu as tiré sur un autre appareil ?
+        Demande à l'organisateur de le débloquer.
+      </p>
+    </section>
 
-    <div id="drawContent" class="hidden">
-      <div class="section">
-        <div class="info-text">
-          Budget indicatif : <span id="drawBudget"></span>
-        </div>
-        <div class="small-text">
-          Dès qu’une personne a choisi sa carte sur cet appareil, seule cette carte sera
-          sélectionnable à nouveau (pour revoir son tirage). Sur les autres appareils, cette
-          personne apparaîtra comme déjà tirée.
-        </div>
+    <section class="stage" id="stage" hidden aria-live="polite">
+      <div class="gift" id="gift">
+        <div class="gift__glow"></div>
+        <div class="gift__lid"><span class="gift__bow"></span></div>
+        <div class="gift__box"></div>
+        <div class="gift__tag" id="giftTag">…</div>
       </div>
+      <p class="stage__text" id="stageText">Les lutins mélangent tous les noms…</p>
+    </section>
 
-      <div id="chooserSection" class="section">
-        <label>Qui es-tu ?</label>
-        <div id="participantsGrid" class="participants-grid"></div>
+    <section class="card card--result" id="result" hidden>
+      <p class="result__kicker" id="resultKicker">Tu es le Père Noël secret de…</p>
+      <div class="result__avatar" id="receiverAvatar"></div>
+      <h2 class="result__name" id="receiverName"></h2>
+      <p class="result__secret">🤫 Chut ! C'est ton secret.</p>
+      <div class="chips" id="resultChips"></div>
 
-        <div class="small-text" style="margin-top: 6px;">
-          Clique sur ta carte pour te sélectionner, puis lance le tirage.
-        </div>
-
-        <div class="layout-row" style="margin-top: 12px;">
-          <button id="drawBtn" type="button" class="btn-primary" disabled>
-            Découvrir ma personne à gâter
-          </button>
-        </div>
-
-        <div class="info-text">
-          Quand tu as fini, clique sur “Retourner au choix” pour laisser la personne suivante jouer.
-        </div>
-      </div>
-
-      <div id="animationSection" class="section hidden">
-        <div class="card shake" id="animationCard">
-          <div class="card-title">Tirage en cours...</div>
-          <div class="card-main" id="animationName">...</div>
-          <div class="card-sub">
-            Les lutins mélangent tous les noms pour toi.
-          </div>
-          <div class="tag">
-            <span class="spinner"></span>
-            Mélange des lutins
-          </div>
-        </div>
+      <div class="wish wish--theirs">
+        <h3>🎁 Les envies de <span id="receiverFirstName"></span></h3>
+        <p class="wish__text" id="theirWishlist"></p>
       </div>
 
-      <div id="resultSection" class="section hidden">
-        <div class="card" id="resultCard">
-          <div class="card-title" id="resultTitle">Ton résultat</div>
-          <img id="receiverPhoto" class="receiver-photo" alt="Photo de la personne tirée" />
-          <div class="card-main" id="receiverName"></div>
-          <div class="card-sub" id="receiverMessage"></div>
-        </div>
-        <div class="layout-row" style="margin-top: 12px;">
-          <button id="backToChooserBtn" type="button" class="btn-secondary">
-            Retourner au choix
-          </button>
-        </div>
-        <div class="small-text">
-          Ne montre surtout pas l’écran aux autres, c’est ton secret&nbsp;!
+      <div class="wish">
+        <h3>✍️ Ta liste d'envies</h3>
+        <p class="muted" style="margin-bottom: 10px">Ton Père Noël secret la lira en découvrant ton prénom.</p>
+        <textarea
+          id="myWishlist"
+          class="input"
+          maxlength="1000"
+          rows="4"
+          placeholder="Ex. : un bon livre, du chocolat noir, des chaussettes de Noël ridicules…"
+        ></textarea>
+        <div class="counter" id="wishCounter">0 / 1000</div>
+        <div class="actions">
+          <button id="saveWishlistBtn" type="button" class="btn btn-green">Enregistrer ma liste</button>
         </div>
       </div>
-    </div>
-  </div>
 
-  <script src="js/draw.js" defer></script>
+      <div class="actions">
+        <button id="backBtn" type="button" class="btn btn-secondary">← Revenir aux prénoms</button>
+      </div>
+    </section>
+  </main>
 </body>
 </html>

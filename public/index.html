@@ -2,66 +2,126 @@
 <html lang="fr">
 <head>
   <meta charset="UTF-8" />
-  <title>Père Noël Secret - Création du tirage</title>
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <link rel="stylesheet" href="styles.css" />
+  <title>Père Noël Secret 🎅</title>
+  <meta name="description" content="Le Secret Santa des copinous : tirage au sort, listes d'envies et archives des années passées." />
+  <meta name="theme-color" content="#061027" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Père Noël Secret 🎅" />
+  <meta property="og:description" content="Le Secret Santa des copinous : qui va gâter qui cette année ?" />
+  <meta property="og:image" content="https://secret-santa-party.onrender.com/img/og.jpg" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <link rel="icon" href="/img/favicon.svg" type="image/svg+xml" />
+  <link rel="preload" href="/fonts/fredoka.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="/fonts/mountains-of-christmas-700.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="/styles.css" />
+  <script type="module" src="/js/index.js"></script>
 </head>
 <body>
-  <div class="app">
-    <h1>Père Noël Secret</h1>
-    <div class="subtitle">
-      Crée un tirage, configure les participants, puis partage le lien à tes amis.
-    </div>
-
-    <form id="createForm" class="section">
-      <label for="titleInput">Nom du tirage</label>
-      <input id="titleInput" type="text" placeholder="Ex. Noël 2025 avec les potes" required />
-
-      <div class="section" style="margin-top: 10px;">
-        <label for="budgetInput">Budget par personne (optionnel)</label>
-        <input id="budgetInput" type="number" min="0" placeholder="Ex. 20" />
-        <div class="small-text">Juste pour l’affichage, ça ne bloque rien.</div>
+  <main class="page">
+    <section class="hero">
+      <div class="hero__text">
+        <p class="kicker">✨ Entre copinous ✨</p>
+        <h1 class="hero__title">Père Noël Secret</h1>
+        <p class="hero__tagline">
+          Chacun tire au sort la personne qu'il va gâter, en secret.
+          Et une fois les cadeaux offerts, on dévoile enfin qui offrait à qui !
+        </p>
+        <p class="countdown-label">Noël arrive dans</p>
+        <div class="countdown" id="countdown"></div>
       </div>
+      <div class="hero__art" id="heroTree"></div>
+    </section>
 
-      <div class="section layout-row">
-        <button type="submit" class="btn-primary">
-          Créer le tirage
-        </button>
+    <section class="card" id="archiveTeaser" hidden></section>
+
+    <section class="card">
+      <h2><span class="h-icon" aria-hidden="true">🦌</span> Comment ça marche ?</h2>
+      <ol class="steps">
+        <li class="step">
+          <div class="step__icon" aria-hidden="true">🛠️</div>
+          <h3>Crée le tirage</h3>
+          <p>Donne-lui un nom et un budget, ajoute les copains avec leur photo.</p>
+        </li>
+        <li class="step">
+          <div class="step__icon" aria-hidden="true">🔗</div>
+          <h3>Partage le lien</h3>
+          <p>Chacun touche son prénom et découvre la personne qu'il doit gâter.</p>
+        </li>
+        <li class="step">
+          <div class="step__icon" aria-hidden="true">🎁</div>
+          <h3>Gâte ta personne</h3>
+          <p>Lis sa liste d'envies, prépare ton cadeau… et garde le secret !</p>
+        </li>
+      </ol>
+      <div class="note">
+        <span class="note__icon" aria-hidden="true">🔁</span>
+        <p>
+          Personne ne se tire soi-même, et deux personnes ne peuvent jamais se tirer l'une l'autre :
+          tout le monde forme une seule grande ronde des cadeaux.
+        </p>
       </div>
-    </form>
+    </section>
 
-    <div id="createResult" class="section hidden">
-      <div class="card">
-        <div class="card-title">Tirage créé</div>
-        <div class="card-main" id="createdTitle"></div>
-        <div class="card-sub">
-          Garde bien le lien admin, il te permet d’ajouter les participants et de lancer le tirage.
+    <section class="card" id="create">
+      <svg class="holly" viewBox="0 0 120 70" aria-hidden="true">
+        <path d="M58 40 C40 20 18 22 4 30 C14 34 14 42 8 48 C22 44 30 52 34 60 C38 48 50 46 58 40 Z" fill="#1f8a55" />
+        <path d="M58 40 C36 34 20 38 8 48" stroke="#0d472c" stroke-width="2" fill="none" />
+        <path d="M62 40 C80 20 102 22 116 30 C106 34 106 42 112 48 C98 44 90 52 86 60 C82 48 70 46 62 40 Z" fill="#2aa468" />
+        <path d="M62 40 C84 34 100 38 112 48" stroke="#0d472c" stroke-width="2" fill="none" />
+        <circle cx="52" cy="40" r="9" fill="#d7263d" />
+        <circle cx="66" cy="38" r="9" fill="#e8354b" />
+        <circle cx="59" cy="50" r="9" fill="#b31b30" />
+        <circle cx="49" cy="37" r="2.5" fill="#fff" opacity=".7" />
+        <circle cx="63" cy="35" r="2.5" fill="#fff" opacity=".7" />
+      </svg>
+      <h2><span class="h-icon" aria-hidden="true">🛠️</span> Organiser un tirage</h2>
+      <p class="muted">Tu recevras un lien d'organisation (à garder pour toi) et un lien à partager aux copains.</p>
+
+      <form id="createForm">
+        <div class="grid-2">
+          <div class="field">
+            <label for="titleInput">Nom du tirage</label>
+            <input id="titleInput" class="input" type="text" maxlength="120" placeholder="Ex. Noël 2026 entre copinous" required />
+          </div>
+          <div class="field">
+            <label for="budgetInput">Budget par personne</label>
+            <div class="input-suffix">
+              <input id="budgetInput" class="input" type="number" min="0" step="1" inputmode="numeric" placeholder="20" />
+              <span aria-hidden="true">€</span>
+            </div>
+          </div>
         </div>
-        <div class="tag">
-          <span class="tag-dot"></span>
-          Prêt à configurer les participants
+        <div class="actions">
+          <button type="submit" class="btn btn-primary btn-lg">🎄 Créer le tirage</button>
+        </div>
+      </form>
+
+      <div id="createResult" hidden>
+        <div class="note note--gold">
+          <span class="note__icon" aria-hidden="true">🎉</span>
+          <p><strong id="createdTitle"></strong> est créé ! Garde bien ces deux liens.</p>
+        </div>
+        <div class="field" style="margin-top: 18px">
+          <label for="adminUrlInput">🔒 Ton lien d'organisation (à garder pour toi)</label>
+          <div class="copy-row">
+            <input id="adminUrlInput" class="input" type="text" readonly />
+            <button type="button" class="btn btn-secondary" data-copy="adminUrlInput">Copier</button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="publicUrlInput">🎁 Le lien à partager aux copains</label>
+          <div class="copy-row">
+            <input id="publicUrlInput" class="input" type="text" readonly />
+            <button type="button" class="btn btn-secondary" data-copy="publicUrlInput">Copier</button>
+          </div>
+        </div>
+        <div class="actions">
+          <a id="goAdminLink" class="btn btn-green btn-lg" href="#">Ajouter les participants →</a>
         </div>
       </div>
-
-      <div class="section">
-        <label>Lien administrateur</label>
-        <input id="adminUrlInput" type="text" readonly />
-        <div class="small-text">C’est ton lien privé d’organisation.</div>
-      </div>
-
-      <div class="section">
-        <label>Lien à partager aux amis (sera actif une fois le tirage lancé)</label>
-        <input id="publicUrlInput" type="text" readonly />
-      </div>
-
-      <div class="section layout-row">
-        <button id="goAdminBtn" class="btn-primary">
-          Aller sur la page admin
-        </button>
-      </div>
-    </div>
-  </div>
-
-  <script src="js/index.js" defer></script>
+    </section>
+  </main>
 </body>
 </html>

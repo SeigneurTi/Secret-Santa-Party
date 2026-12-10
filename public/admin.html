@@ -2,190 +2,110 @@
 <html lang="fr">
 <head>
   <meta charset="UTF-8" />
-  <title>Père Noël Secret - Administration du tirage</title>
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <link rel="stylesheet" href="styles.css" />
-  <style>
-    /* ------- Modal de recadrage photo ------- */
-
-    .modal-overlay {
-      position: fixed;
-      inset: 0;
-      background: rgba(15, 23, 42, 0.7);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      z-index: 50;
-    }
-
-    .modal-card {
-      background: #ffffff;
-      border-radius: 20px;
-      padding: 18px 16px 16px;
-      width: 90%;
-      max-width: 380px;
-      box-shadow: 0 20px 35px rgba(15, 23, 42, 0.35);
-      box-sizing: border-box;
-    }
-
-    .modal-title {
-      font-size: 1rem;
-      font-weight: 600;
-      margin-bottom: 10px;
-      text-align: center;
-    }
-
-    #cropCanvas {
-      display: block;
-      margin: 0 auto 10px;
-      width: 220px;
-      height: 220px;
-      border-radius: 999px;
-      background: #e5e7eb;
-      touch-action: none; /* pour le drag sur mobile */
-    }
-
-    #zoomRange {
-      width: 100%;
-      margin: 8px 0 4px;
-    }
-
-    .modal-actions {
-      margin-top: 10px;
-      display: flex;
-      gap: 8px;
-      justify-content: space-between;
-    }
-
-    .modal-actions button {
-      flex: 1;
-    }
-
-    .participant-photo-preview {
-      width: 40px;
-      height: 40px;
-      border-radius: 999px;
-      object-fit: cover;
-      border: 1px solid #e5e7eb;
-      background: #e5e7eb;
-      display: inline-block;
-    }
-  </style>
+  <title>L'atelier du Père Noël 🛠️</title>
+  <meta name="robots" content="noindex" />
+  <meta name="theme-color" content="#061027" />
+  <link rel="icon" href="/img/favicon.svg" type="image/svg+xml" />
+  <link rel="preload" href="/fonts/fredoka.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="/fonts/mountains-of-christmas-700.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="/styles.css" />
+  <script type="module" src="/js/admin.js"></script>
 </head>
 <body>
-  <div class="app">
-    <h1>Administration du tirage</h1>
-    <div class="subtitle" id="adminSubtitle">
-      Chargement du tirage...
+  <main class="page page--wide">
+    <header class="page-head">
+      <p class="kicker">🛠️ L'atelier du Père Noël</p>
+      <h1 class="page-title" id="drawTitle">Ouverture de l'atelier…</h1>
+      <div class="chips" id="statusChips"></div>
+    </header>
+
+    <section class="card waiting" id="errorCard" hidden>
+      <div class="waiting__icon" aria-hidden="true">🧭</div>
+      <h2 style="justify-content: center">Atelier introuvable</h2>
+      <p class="muted" id="errorText">Vérifie que tu utilises bien le lien d'organisation reçu à la création du tirage.</p>
+    </section>
+
+    <div id="content" hidden>
+      <section class="card">
+        <h2><span class="h-icon" aria-hidden="true">📝</span> Le tirage</h2>
+        <form id="detailsForm">
+          <div class="grid-2">
+            <div class="field">
+              <label for="titleInput">Nom du tirage</label>
+              <input id="titleInput" class="input" type="text" maxlength="120" required />
+            </div>
+            <div class="field">
+              <label for="budgetInput">Budget par personne</label>
+              <div class="input-suffix">
+                <input id="budgetInput" class="input" type="number" min="0" step="1" inputmode="numeric" placeholder="Aucun" />
+                <span aria-hidden="true">€</span>
+              </div>
+            </div>
+          </div>
+          <div class="actions" style="justify-content: flex-end; margin-top: 0">
+            <button type="submit" class="btn btn-secondary">Enregistrer</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="card">
+        <h2><span class="h-icon" aria-hidden="true">👫</span> Les participants</h2>
+        <p class="muted" id="peopleHelp"></p>
+        <ul class="people" id="people"></ul>
+        <div class="dirty-bar">
+          <button id="addPersonBtn" type="button" class="btn btn-secondary">＋ Ajouter quelqu'un</button>
+          <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap">
+            <span class="dirty-flag" id="dirtyFlag" hidden>● Non enregistré</span>
+            <button id="savePeopleBtn" type="button" class="btn btn-green">💾 Enregistrer les participants</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2><span class="h-icon" aria-hidden="true">🎲</span> Le tirage au sort</h2>
+        <div id="launchArea"></div>
+      </section>
+
+      <section class="card" id="linksCard">
+        <h2><span class="h-icon" aria-hidden="true">🔗</span> Les liens</h2>
+        <div class="field">
+          <label for="publicUrl">🎁 Le lien à partager aux copains</label>
+          <div class="copy-row">
+            <input id="publicUrl" class="input" type="text" readonly />
+            <button type="button" class="btn btn-secondary" data-copy="publicUrl">Copier</button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="adminUrl">🔒 Ton lien d'organisation (ne le partage pas !)</label>
+          <div class="copy-row">
+            <input id="adminUrl" class="input" type="text" readonly />
+            <button type="button" class="btn btn-secondary" data-copy="adminUrl">Copier</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2><span class="h-icon" aria-hidden="true">📜</span> Les archives</h2>
+        <div id="revealArea"></div>
+      </section>
     </div>
+  </main>
 
-    <div id="adminError" class="section hidden">
-      <div class="card">
-        <div class="card-title">Erreur</div>
-        <div class="card-main">Tirage introuvable</div>
-        <div class="card-sub">
-          Vérifie que tu utilises bien le lien administrateur reçu lors de la création.
-        </div>
-      </div>
-    </div>
-
-    <div id="adminContent" class="hidden">
-      <div class="section">
-        <h2>Détails du tirage</h2>
-        <div class="info-text">
-          Nom : <strong id="drawTitle"></strong><br />
-          Budget : <span id="drawBudget"></span>
-        </div>
-        <div class="small-text">
-          Tu peux modifier la liste des participants tant que le tirage n’est pas lancé
-          (ou après une réinitialisation).
-        </div>
-      </div>
-
-      <div class="section">
-        <h2>Participants</h2>
-        <div class="info-text">
-          Ajoute un nom par participant et, si tu veux, une photo depuis ton ordinateur.
-          Tu pourras la recadrer (zoom + drag) dans le rond.
-        </div>
-
-        <table>
-          <thead>
-            <tr>
-              <th>Nom</th>
-              <th>Photo</th>
-            </tr>
-          </thead>
-          <tbody id="participantsBody">
-          </tbody>
-        </table>
-
-        <div class="section layout-row">
-          <button id="addParticipantBtn" type="button" class="btn-secondary">
-            + Ajouter une ligne
-          </button>
-          <button id="saveParticipantsBtn" type="button" class="btn-primary">
-            Enregistrer les participants
-          </button>
-        </div>
-        <div class="small-text" id="participantsHint">
-          Il faut au moins 3 participants pour lancer un tirage (personne ne peut se tirer soi-même ni être tiré par la personne qu’il a tirée).
-        </div>
-      </div>
-
-      <div class="section">
-        <h2>Lancer / réinitialiser le tirage</h2>
-        <div class="info-text">
-          Une fois le tirage lancé, chaque personne aura une cible unique et ne pourra pas se tirer elle-même.
-          Tu peux réinitialiser pour effacer les attributions, tout en gardant la liste des participants.
-        </div>
-        <div class="layout-row">
-          <button id="startDrawBtn" type="button" class="btn-primary">
-            Lancer le tirage
-          </button>
-          <!-- Le bouton de réinitialisation sera ajouté dynamiquement -->
-        </div>
-      </div>
-
-      <div id="publicLinkSection" class="section hidden">
-        <h2>Lien à partager</h2>
-        <label>Lien participant</label>
-        <input id="publicUrlInputAdmin" type="text" readonly />
-        <div class="small-text">
-          C’est ce lien que tu envoies à tes amis. Chacun choisira sa carte et verra sa personne à gâter.
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- Modal de recadrage photo (masqué par défaut via style) -->
-  <div
-    id="photoCropModal"
-    class="modal-overlay hidden"
-    style="display: none;"
-  >
-    <div class="modal-card">
-      <div class="modal-title">Ajuste la photo du participant</div>
-      <canvas id="cropCanvas" width="256" height="256"></canvas>
-
-      <label for="zoomRange">Zoom</label>
-      <input type="range" id="zoomRange" min="1" max="3" step="0.05" value="1.3" />
-
-      <div class="small-text">
-        La photo sera centrée dans le rond. Ajuste le zoom et déplace l’image pour cadrer le visage.
-      </div>
-
-      <div class="modal-actions">
-        <button id="cancelCropBtn" type="button" class="btn-secondary">
-          Annuler
-        </button>
-        <button id="confirmCropBtn" type="button" class="btn-primary">
-          Valider
-        </button>
+  <dialog class="dialog crop-dialog" id="cropDialog">
+    <div class="dialog__body">
+      <div class="dialog__icon" aria-hidden="true">📸</div>
+      <h2 class="dialog__title">Cadre la photo</h2>
+      <p class="dialog__message">Fais glisser la photo et règle le zoom pour bien centrer le visage.</p>
+      <canvas id="cropCanvas" width="320" height="320"></canvas>
+      <label for="zoomRange" class="sr-only">Zoom</label>
+      <input type="range" id="zoomRange" min="1" max="4" step="0.01" value="1.15" />
+      <div class="dialog__actions">
+        <button type="button" class="btn btn-secondary" id="cropCancel">Annuler</button>
+        <button type="button" class="btn btn-primary" id="cropConfirm">Valider</button>
       </div>
     </div>
-  </div>
-
-  <script src="js/admin.js" defer></script>
+  </dialog>
+  <input type="file" id="fileInput" accept="image/*" hidden />
 </body>
 </html>

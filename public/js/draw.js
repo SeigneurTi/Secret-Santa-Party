@@ -1,292 +1,284 @@
-document.addEventListener('DOMContentLoaded', () => {
-  const params = new URLSearchParams(window.location.search);
-  const publicCode = params.get('code');
+import { h, fill, api, avatar, toast, confirmDialog, confetti, formatBudget, christmasLabel } from './festive.js';
 
-  const drawTitle = document.getElementById('drawTitle');
-  const drawBudget = document.getElementById('drawBudget');
-  const drawError = document.getElementById('drawError');
-  const drawContent = document.getElementById('drawContent');
+const publicCode = new URLSearchParams(window.location.search).get('code');
+// Mémorise sur cet appareil le prénom choisi, pour ne pas pouvoir voir le résultat des autres.
+const lockKey = `secret_santa_lock_${publicCode}`;
 
-  const chooserSection = document.getElementById('chooserSection');
-  const participantsGrid = document.getElementById('participantsGrid');
-  const drawBtn = document.getElementById('drawBtn');
+const $ = (id) => document.getElementById(id);
+const els = {
+  title: $('drawTitle'),
+  chips: $('drawChips'),
+  banner: $('revealedBanner'),
+  bannerLink: $('revealedLink'),
+  errorCard: $('errorCard'),
+  errorText: $('errorText'),
+  waitingCard: $('waitingCard'),
+  chooser: $('chooser'),
+  grid: $('grid'),
+  drawBtn: $('drawBtn'),
+  stage: $('stage'),
+  gift: $('gift'),
+  giftTag: $('giftTag'),
+  stageText: $('stageText'),
+  result: $('result'),
+  resultKicker: $('resultKicker'),
+  receiverAvatar: $('receiverAvatar'),
+  receiverName: $('receiverName'),
+  receiverFirstName: $('receiverFirstName'),
+  resultChips: $('resultChips'),
+  theirWishlist: $('theirWishlist'),
+  myWishlist: $('myWishlist'),
+  wishCounter: $('wishCounter'),
+  saveWishlistBtn: $('saveWishlistBtn'),
+  backBtn: $('backBtn')
+};
 
-  const animationSection = document.getElementById('animationSection');
-  const animationCard = document.getElementById('animationCard');
-  const animationName = document.getElementById('animationName');
+let draw = null;
+let lockedId = localStorage.getItem(lockKey);
+let selectedId = lockedId;
+let me = null;
 
-  const resultSection = document.getElementById('resultSection');
-  const resultTitle = document.getElementById('resultTitle');
-  const receiverName = document.getElementById('receiverName');
-  const receiverMessage = document.getElementById('receiverMessage');
-  const receiverPhoto = document.getElementById('receiverPhoto');
-  const backToChooserBtn = document.getElementById('backToChooserBtn');
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+function showError(message) {
+  els.title.textContent = 'Oups !';
+  els.errorText.textContent = message;
+  els.errorCard.hidden = false;
+}
+
+function chip(text, extraClass = '') {
+  return h('span', { class: `chip ${extraClass}`.trim() }, text);
+}
+
+function renderChips() {
+  const total = draw.participants.length;
+  const drawn = draw.participants.filter((p) => p.hasDrawn).length;
+  const budget = formatBudget(draw.budget);
+  fill(els.chips, 
+    budget ? chip(`💰 ${budget}`) : null,
+    chip(`👥 ${total} participants`),
+    draw.status === 'ready' ? chip(`✅ ${drawn} / ${total} ont tiré`) : null,
+    chip(`🎄 ${christmasLabel()}`)
+  );
+}
+
+function cardState(person) {
+  if (lockedId) {
+    if (person.id === lockedId) return 'me';
+    return person.hasDrawn ? 'done' : 'other';
+  }
+  return person.hasDrawn ? 'done' : 'free';
+}
+
+const TAGS = { me: "C'est toi ✨", done: 'A déjà tiré ✓', other: '', free: 'Disponible' };
+
+function renderGrid() {
+  fill(els.grid, 
+    ...draw.participants.map((person) => {
+      const state = cardState(person);
+      const selected = person.id === selectedId;
+      return h(
+        'button',
+        {
+          type: 'button',
+          class: ['bauble', `is-${state}`, selected ? 'is-selected' : ''].join(' ').trim(),
+          disabled: state === 'done' || state === 'other',
+          'aria-pressed': String(selected),
+          onclick: () => {
+            selectedId = person.id;
+            renderGrid();
+          }
+        },
+        h('span', { class: 'bauble__cap', 'aria-hidden': 'true' }),
+        avatar(person, 76),
+        h('span', { class: 'bauble__name' }, person.name),
+        h('span', { class: 'bauble__tag' }, TAGS[state] || ' ')
+      );
+    })
+  );
+
+  const person = draw.participants.find((p) => p.id === selectedId);
+  els.drawBtn.disabled = !person;
+  if (!person) els.drawBtn.textContent = '🎁 Ouvrir mon cadeau';
+  else if (person.id === lockedId) els.drawBtn.textContent = '🎁 Revoir mon cadeau';
+  else els.drawBtn.textContent = `🎁 Je suis ${person.name} : ouvrir !`;
+}
+
+async function load() {
   if (!publicCode) {
-    drawTitle.textContent = 'Code manquant dans le lien';
-    drawError.classList.remove('hidden');
+    showError('Il manque le code du tirage dans le lien.');
+    return;
+  }
+  try {
+    draw = await api(`/api/draws/by-public/${encodeURIComponent(publicCode)}`);
+  } catch (err) {
+    showError(
+      err.status === 404 ? "Vérifie que tu utilises bien le lien envoyé par l'organisateur." : err.message
+    );
     return;
   }
 
-  // Verrou par session / navigateur
-  const lockKey = 'secret_santa_lock_' + publicCode;
+  document.title = `${draw.title} · Père Noël Secret 🎁`;
+  els.title.textContent = draw.title;
 
-  let participants = [];
-  let animationInterval = null;
-  let lockedParticipantId = localStorage.getItem(lockKey) || null;
-  let selectedParticipantId = lockedParticipantId || null;
-
-  function show(el) {
-    el.classList.remove('hidden');
+  // Le tirage a été réinitialisé depuis : on oublie le prénom mémorisé.
+  if (lockedId && !draw.participants.some((p) => p.id === lockedId)) {
+    localStorage.removeItem(lockKey);
+    lockedId = null;
+    selectedId = null;
   }
 
-  function hide(el) {
-    el.classList.add('hidden');
+  renderChips();
+  if (draw.revealed) {
+    els.bannerLink.href = `/archives.html?draw=${encodeURIComponent(draw.id)}`;
+    els.banner.hidden = false;
   }
-
-  function resetAnimation() {
-    if (animationInterval) {
-      clearInterval(animationInterval);
-      animationInterval = null;
-    }
-    animationName.textContent = '...';
-    animationCard.classList.remove('shake');
-    void animationCard.offsetWidth;
-    animationCard.classList.add('shake');
+  if (draw.status !== 'ready') {
+    els.waitingCard.hidden = false;
+    return;
   }
+  renderGrid();
+  els.chooser.hidden = false;
+}
 
-  function initialsFromName(name) {
-    const parts = name.trim().split(/\s+/);
-    if (parts.length === 0) return '?';
-    if (parts.length === 1) return parts[0].charAt(0).toUpperCase();
-    return (parts[0].charAt(0) + parts[1].charAt(0)).toUpperCase();
-  }
+async function openGift(person) {
+  const firstTime = person.id !== lockedId;
+  els.chooser.hidden = true;
+  els.stage.hidden = false;
+  els.gift.className = 'gift is-shaking';
+  els.stageText.textContent = firstTime
+    ? 'Les lutins mélangent tous les prénoms…'
+    : 'Les lutins retrouvent ton cadeau…';
+  els.stage.scrollIntoView({ behavior: 'smooth', block: 'center' });
 
-  function updateSelectedCardStyles() {
-    const cards = participantsGrid.querySelectorAll('.participant-card');
-    cards.forEach((card) => {
-      const id = card.dataset.id;
-      if (id === selectedParticipantId) {
-        card.classList.add('participant-card--selected');
-      } else {
-        card.classList.remove('participant-card--selected');
-      }
-    });
-  }
+  const names = draw.participants.map((p) => p.name);
+  let index = 0;
+  const spin = setInterval(() => {
+    els.giftTag.textContent = names[index++ % names.length];
+  }, 110);
 
-  function renderParticipantsGrid() {
-    participantsGrid.innerHTML = '';
-
-    participants.forEach((p) => {
-      const card = document.createElement('button');
-      card.type = 'button';
-      card.className = 'participant-card';
-      card.dataset.id = p.id;
-
-      // 1) Cas “verrou local” : ce navigateur est déjà associé à une autre personne
-      const lockedOther = lockedParticipantId && p.id !== lockedParticipantId;
-
-      // 2) Cas “déjà tiré globalement” : la personne a déjà tiré sur un autre appareil
-      const drawnElsewhere =
-        p.hasDrawn === true && (!lockedParticipantId || p.id !== lockedParticipantId);
-
-      const shouldDisable = lockedOther || drawnElsewhere;
-
-      if (shouldDisable) {
-        card.classList.add('participant-card--locked-other');
-        card.disabled = true;
-      }
-
-      // Photo ou initiales
-      if (p.photoUrl) {
-        const img = document.createElement('img');
-        img.src = p.photoUrl;
-        img.alt = p.name;
-        img.className = 'participant-card__photo';
-        card.appendChild(img);
-      } else {
-        const initials = document.createElement('div');
-        initials.className = 'participant-card__initials';
-        initials.textContent = initialsFromName(p.name);
-        card.appendChild(initials);
-      }
-
-      const nameEl = document.createElement('div');
-      nameEl.className = 'participant-card__name';
-      nameEl.textContent = p.name;
-      card.appendChild(nameEl);
-
-      const tagEl = document.createElement('div');
-      tagEl.className = 'participant-card__tag';
-      if (p.hasDrawn) {
-        tagEl.textContent = 'Déjà tiré';
-      } else {
-        tagEl.textContent = 'Disponible';
-      }
-      card.appendChild(tagEl);
-
-      card.addEventListener('click', () => {
-        // Normalement déjà géré par disabled, mais on garde une sécurité
-        if (drawnElsewhere) {
-          alert(
-            'Cette personne a déjà fait son tirage sur un autre appareil.\n' +
-              'Choisis ton propre nom pour participer.'
-          );
-          return;
-        }
-
-        if (lockedOther) {
-          alert(
-            "Cet appareil est déjà associé à un autre participant pour ce tirage.\n" +
-              'Tu peux seulement revoir le tirage de cette personne.'
-          );
-          return;
-        }
-
-        selectedParticipantId = p.id;
-        updateSelectedCardStyles();
-        drawBtn.disabled = false;
-      });
-
-      participantsGrid.appendChild(card);
-    });
-
-    // Sur un navigateur déjà verrouillé, on pré-sélectionne la carte
-    if (lockedParticipantId) {
-      selectedParticipantId = lockedParticipantId;
-      updateSelectedCardStyles();
-      drawBtn.disabled = false;
-    } else {
-      drawBtn.disabled = !selectedParticipantId;
-    }
-  }
-
-  async function loadDraw() {
-    try {
-      const res = await fetch(`/api/draws/by-public/${publicCode}`);
-      if (!res.ok) {
-        drawTitle.textContent = 'Tirage introuvable';
-        drawError.classList.remove('hidden');
-        return;
-      }
-      const data = await res.json();
-      participants = Array.isArray(data.participants) ? data.participants : [];
-
-      drawTitle.textContent = data.title || 'Tirage Père Noël Secret';
-      drawBudget.textContent =
-        data.budget != null ? `${data.budget} € par personne` : 'Pas de budget indiqué';
-
-      // Si l’ID verrouillé n’existe plus (tirage réinitialisé par l’admin), on enlève le verrou
-      if (lockedParticipantId && !participants.some((p) => p.id === lockedParticipantId)) {
-        lockedParticipantId = null;
-        selectedParticipantId = null;
-        localStorage.removeItem(lockKey);
-      }
-
-      renderParticipantsGrid();
-      show(drawContent);
-    } catch (err) {
-      console.error(err);
-      drawTitle.textContent = 'Erreur lors du chargement du tirage';
-      drawError.classList.remove('hidden');
-    }
-  }
-
-  drawBtn.addEventListener('click', async () => {
-    const participantId = selectedParticipantId;
-    if (!participantId) {
-      alert('Merci de choisir ta carte avant de lancer le tirage.');
-      return;
-    }
-
-    resetAnimation();
-    hide(resultSection);
-    show(animationSection);
-    hide(chooserSection);
-
-    const spinNames = participants.map((p) => p.name);
-    animationInterval = setInterval(() => {
-      const r = spinNames[Math.floor(Math.random() * spinNames.length)];
-      animationName.textContent = r;
-    }, 80);
-
-    try {
-      const res = await fetch(`/api/draws/${publicCode}/draw`, {
+  let data;
+  try {
+    [data] = await Promise.all([
+      api(`/api/draws/${encodeURIComponent(publicCode)}/draw`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ participantId })
-      });
+        body: { participantId: person.id }
+      }),
+      wait(firstTime ? 2600 : 1200)
+    ]);
+  } catch (err) {
+    clearInterval(spin);
+    els.stage.hidden = true;
+    els.chooser.hidden = false;
+    toast(err.message, { type: 'error' });
+    return;
+  }
+  clearInterval(spin);
 
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || 'Erreur lors du tirage.');
-      }
+  if (!lockedId) {
+    lockedId = person.id;
+    localStorage.setItem(lockKey, person.id);
+  }
+  draw.participants = draw.participants.map((p) => (p.id === person.id ? { ...p, hasDrawn: true } : p));
 
-      const data = await res.json();
+  els.giftTag.textContent = '🎉';
+  els.stageText.textContent = 'Et ta personne est…';
+  els.gift.className = 'gift is-open';
+  const rect = els.gift.getBoundingClientRect();
+  confetti({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 3 });
+  await wait(800);
+  showResult(data);
+}
 
-      // Verrouillage définitif de ce navigateur sur ce participant
-      if (!lockedParticipantId) {
-        lockedParticipantId = participantId;
-        localStorage.setItem(lockKey, participantId);
-      }
+function showResult(data) {
+  me = data.participant;
+  const receiver = data.receiver;
+  const budget = formatBudget(draw.budget);
 
-      // On met à jour participants.hasDrawn en local pour que les tags soient à jour
-      participants = participants.map((p) =>
-        p.id === participantId ? { ...p, hasDrawn: true } : p
-      );
+  els.resultKicker.textContent = data.alreadyDrawn
+    ? 'Pour rappel, tu es le Père Noël secret de…'
+    : 'Tu es le Père Noël secret de…';
+  fill(els.receiverAvatar, avatar(receiver, 140));
+  els.receiverName.textContent = receiver.name;
+  els.receiverFirstName.textContent = receiver.name;
+  fill(els.resultChips, 
+    budget ? chip(`💰 Budget : ${budget}`, 'chip--gold') : null,
+    chip(`🎄 ${christmasLabel()}`, 'chip--green')
+  );
 
-      // On re-render pour désactiver les autres cartes visuellement
-      renderParticipantsGrid();
+  if (receiver.wishlist) {
+    els.theirWishlist.className = 'wish__text';
+    els.theirWishlist.textContent = receiver.wishlist;
+  } else {
+    els.theirWishlist.className = 'wish__empty';
+    els.theirWishlist.textContent = `${receiver.name} n'a pas encore écrit sa liste. Repasse plus tard, elle apparaîtra ici !`;
+  }
 
-      setTimeout(() => {
-        if (animationInterval) {
-          clearInterval(animationInterval);
-          animationInterval = null;
-        }
+  els.myWishlist.value = me.wishlist || '';
+  updateCounter();
 
-        animationName.textContent = data.receiver.name;
-        receiverName.textContent = data.receiver.name;
+  els.stage.hidden = true;
+  els.result.hidden = false;
+  renderChips();
+  els.result.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
 
-        // Gestion de la photo du destinataire
-        if (data.receiver.photoUrl) {
-          receiverPhoto.src = data.receiver.photoUrl;
-          receiverPhoto.style.display = 'block';
-        } else {
-          receiverPhoto.removeAttribute('src');
-          receiverPhoto.style.display = 'none';
-        }
+function updateCounter() {
+  els.wishCounter.textContent = `${els.myWishlist.value.length} / 1000`;
+}
 
-        if (data.alreadyDrawn) {
-          resultTitle.textContent = 'Ton tirage (déjà effectué)';
-          receiverMessage.textContent =
-            'Tu avais déjà tiré, voici à nouveau la personne à qui tu offres un cadeau.';
-        } else {
-          resultTitle.textContent = 'Chut, c’est ton secret !';
-          receiverMessage.textContent =
-            'C’est la personne à qui tu dois faire un cadeau. Garde bien cette info pour toi.';
-        }
-
-        hide(animationSection);
-        show(resultSection);
-      }, 700);
-    } catch (err) {
-      console.error(err);
-      if (animationInterval) {
-        clearInterval(animationInterval);
-        animationInterval = null;
-      }
-      hide(animationSection);
-      show(chooserSection);
-      alert(err.message || 'Erreur lors du tirage.');
-    }
-  });
-
-  backToChooserBtn.addEventListener('click', () => {
-    hide(resultSection);
-    show(chooserSection);
-    // On garde la même sélection qu’avant (et le même verrou)
-    renderParticipantsGrid();
-  });
-
-  loadDraw();
+els.drawBtn.addEventListener('click', async () => {
+  const person = draw.participants.find((p) => p.id === selectedId);
+  if (!person) return;
+  if (person.id !== lockedId) {
+    const confirmed = await confirmDialog({
+      title: `Tu es bien ${person.name} ?`,
+      message: 'Cet appareil restera associé à ce prénom pour tout le tirage.',
+      confirmLabel: "Oui, c'est moi !",
+      cancelLabel: 'Oups, non',
+      icon: '🎅'
+    });
+    if (!confirmed) return;
+  }
+  openGift(person);
 });
+
+els.myWishlist.addEventListener('input', updateCounter);
+
+els.saveWishlistBtn.addEventListener('click', async () => {
+  if (!me) return;
+  els.saveWishlistBtn.disabled = true;
+  try {
+    const saved = await api(`/api/draws/${encodeURIComponent(publicCode)}/wishlist`, {
+      method: 'PUT',
+      body: { participantId: me.id, wishlist: els.myWishlist.value }
+    });
+    me.wishlist = saved.wishlist;
+    els.myWishlist.value = saved.wishlist;
+    updateCounter();
+    toast("Liste d'envies enregistrée !", { type: 'success', icon: '✍️' });
+  } catch (err) {
+    toast(err.message, { type: 'error' });
+  } finally {
+    els.saveWishlistBtn.disabled = false;
+  }
+});
+
+els.backBtn.addEventListener('click', async () => {
+  if (me && els.myWishlist.value.trim() !== (me.wishlist || '').trim()) {
+    const leave = await confirmDialog({
+      title: "Ta liste n'est pas enregistrée",
+      message: "Tu as modifié ta liste d'envies sans l'enregistrer. Revenir quand même ?",
+      confirmLabel: 'Revenir sans enregistrer',
+      cancelLabel: 'Rester',
+      icon: '✍️'
+    });
+    if (!leave) return;
+  }
+  els.result.hidden = true;
+  els.chooser.hidden = false;
+  renderGrid();
+  els.chooser.scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
+
+load();

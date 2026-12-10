@@ -1,446 +1,551 @@
-document.addEventListener('DOMContentLoaded', () => {
-  const params = new URLSearchParams(window.location.search);
-  const adminCode = params.get('code');
+import { h, fill, api, avatar, toast, confirmDialog, copyText, confetti, formatBudget } from './festive.js';
 
-  const adminSubtitle = document.getElementById('adminSubtitle');
-  const adminError = document.getElementById('adminError');
-  const adminContent = document.getElementById('adminContent');
-  const drawTitle = document.getElementById('drawTitle');
-  const drawBudget = document.getElementById('drawBudget');
-  const participantsBody = document.getElementById('participantsBody');
-  const addParticipantBtn = document.getElementById('addParticipantBtn');
-  const saveParticipantsBtn = document.getElementById('saveParticipantsBtn');
-  const startDrawBtn = document.getElementById('startDrawBtn');
-  const publicLinkSection = document.getElementById('publicLinkSection');
-  const publicUrlInputAdmin = document.getElementById('publicUrlInputAdmin');
+const MIN_PARTICIPANTS = 3;
+const adminCode = new URLSearchParams(window.location.search).get('code');
+const base = `/api/draws/${encodeURIComponent(adminCode || '')}`;
 
-  // Modal de recadrage
-  const photoCropModal = document.getElementById('photoCropModal');
-  const cropCanvas = document.getElementById('cropCanvas');
-  const zoomRange = document.getElementById('zoomRange');
-  const cancelCropBtn = document.getElementById('cancelCropBtn');
-  const confirmCropBtn = document.getElementById('confirmCropBtn');
+const $ = (id) => document.getElementById(id);
+const els = {
+  title: $('drawTitle'),
+  chips: $('statusChips'),
+  errorCard: $('errorCard'),
+  errorText: $('errorText'),
+  content: $('content'),
+  detailsForm: $('detailsForm'),
+  titleInput: $('titleInput'),
+  budgetInput: $('budgetInput'),
+  peopleHelp: $('peopleHelp'),
+  people: $('people'),
+  addPersonBtn: $('addPersonBtn'),
+  savePeopleBtn: $('savePeopleBtn'),
+  dirtyFlag: $('dirtyFlag'),
+  launchArea: $('launchArea'),
+  publicUrl: $('publicUrl'),
+  adminUrl: $('adminUrl'),
+  revealArea: $('revealArea'),
+  cropDialog: $('cropDialog'),
+  cropCanvas: $('cropCanvas'),
+  zoomRange: $('zoomRange'),
+  cropCancel: $('cropCancel'),
+  cropConfirm: $('cropConfirm'),
+  fileInput: $('fileInput')
+};
 
-  const cropCtx = cropCanvas.getContext('2d');
+let draw = null; // dernière version connue du serveur
+let people = []; // liste en cours d'édition
+let dirty = false;
+let nextKey = 1;
 
-  let resetDrawBtn = null;
+// ---------- Chargement ----------
 
-  // État du recadrage
-  let cropImage = null;          // Image en cours
-  let cropZoom = parseFloat(zoomRange.value) || 1.3;
-  let cropOffsetX = 0;
-  let cropOffsetY = 0;
-  let isDragging = false;
-  let lastDragX = 0;
-  let lastDragY = 0;
-  let currentPhotoInput = null;  // Champ texte à mettre à jour après upload
+function showError(message) {
+  els.title.textContent = 'Oups !';
+  els.errorText.textContent = message;
+  els.errorCard.hidden = false;
+}
 
+function applyView(view, { keepPeople = false } = {}) {
+  draw = view;
+  if (keepPeople) {
+    const fresh = new Map(view.participants.map((p) => [p.id, p]));
+    people = people.map((p) => (p.id && fresh.has(p.id) ? { ...p, hasDrawn: fresh.get(p.id).hasDrawn } : p));
+  } else {
+    people = view.participants.map((p) => ({ ...p, key: nextKey++ }));
+    setDirty(false);
+  }
+  renderHeader();
+  renderDetails();
+  renderPeople();
+  renderLaunch();
+  renderLinks();
+  renderReveal();
+  els.content.hidden = false;
+}
+
+async function load() {
   if (!adminCode) {
-    adminSubtitle.textContent = 'Code administrateur manquant dans l’URL.';
-    adminError.classList.remove('hidden');
+    showError("Il manque le code d'organisation dans le lien.");
+    return;
+  }
+  try {
+    applyView(await api(`/api/draws/by-admin/${encodeURIComponent(adminCode)}`));
+  } catch (err) {
+    showError(
+      err.status === 404
+        ? "Vérifie que tu utilises bien le lien d'organisation reçu à la création du tirage."
+        : err.message
+    );
+  }
+}
+
+// ---------- En-tête et détails ----------
+
+function renderHeader() {
+  document.title = `Atelier · ${draw.title} 🛠️`;
+  els.title.textContent = draw.title;
+  const status = draw.revealed
+    ? h('span', { class: 'chip chip--gold' }, '📜 Résultats dévoilés')
+    : draw.status === 'ready'
+      ? h('span', { class: 'chip chip--green' }, '✅ Tirage lancé')
+      : h('span', { class: 'chip chip--red' }, '📝 Brouillon');
+  const budget = formatBudget(draw.budget);
+  fill(els.chips, 
+    status,
+    h('span', { class: 'chip' }, `👥 ${draw.participants.length} participants`),
+    budget ? h('span', { class: 'chip' }, `💰 ${budget}`) : null
+  );
+}
+
+function renderDetails() {
+  els.titleInput.value = draw.title;
+  els.budgetInput.value = draw.budget ?? '';
+}
+
+els.detailsForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const button = els.detailsForm.querySelector('button');
+  button.disabled = true;
+  try {
+    const view = await api(base, {
+      method: 'PATCH',
+      body: {
+        title: els.titleInput.value,
+        budget: els.budgetInput.value === '' ? null : Number(els.budgetInput.value)
+      }
+    });
+    applyView(view, { keepPeople: dirty });
+    toast('Tirage mis à jour !', { type: 'success', icon: '📝' });
+  } catch (err) {
+    toast(err.message, { type: 'error' });
+  } finally {
+    button.disabled = false;
+  }
+});
+
+// ---------- Participants ----------
+
+function setDirty(value) {
+  dirty = value;
+  els.dirtyFlag.hidden = !value;
+  els.savePeopleBtn.classList.toggle('is-pulsing', value);
+  if (draw) renderLaunch();
+}
+
+window.addEventListener('beforeunload', (event) => {
+  if (dirty) {
+    event.preventDefault();
+    event.returnValue = '';
+  }
+});
+
+function personRow(person, locked) {
+  const nameInput = h('input', {
+    class: 'input',
+    type: 'text',
+    value: person.name,
+    placeholder: 'Prénom',
+    maxlength: '60',
+    'aria-label': 'Prénom',
+    oninput: (event) => {
+      person.name = event.target.value;
+      setDirty(true);
+    }
+  });
+
+  let state = null;
+  if (draw.status === 'ready' && person.id) {
+    state = person.hasDrawn
+      ? h(
+          'div',
+          { class: 'person__state' },
+          h('span', { class: 'chip chip--green' }, '✓ a tiré'),
+          h('button', { type: 'button', class: 'link-btn', onclick: () => unlock(person) }, 'Débloquer')
+        )
+      : h('div', { class: 'person__state' }, h('span', { class: 'chip' }, '⏳ pas encore'));
+  }
+
+  return h(
+    'li',
+    { class: 'person' },
+    h(
+      'button',
+      {
+        type: 'button',
+        class: 'person__photo',
+        title: 'Choisir une photo',
+        'aria-label': `Choisir la photo de ${person.name || 'ce participant'}`,
+        onclick: () => pickPhoto(person)
+      },
+      avatar({ name: person.name || '?', photoUrl: person.photoUrl }, 56),
+      h('span', {
+        class: 'person__cam',
+        'aria-hidden': 'true',
+        html: '<svg viewBox="0 0 24 24" width="15" height="15"><path fill="#4a2c00" d="M9 4 7.5 6H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-2.5L15 4H9Zm3 4.5a4 4 0 1 1 0 8 4 4 0 0 1 0-8Zm0 2a2 2 0 1 0 0 4 2 2 0 0 0 0-4Z"/></svg>'
+      })
+    ),
+    nameInput,
+    state,
+    h(
+      'button',
+      {
+        type: 'button',
+        class: 'icon-btn',
+        title: locked ? 'Réinitialise le tirage pour retirer quelqu’un' : 'Retirer',
+        'aria-label': `Retirer ${person.name || 'cette ligne'}`,
+        disabled: locked,
+        onclick: () => {
+          people = people.filter((p) => p !== person);
+          setDirty(true);
+          renderPeople();
+        }
+      },
+      '✕'
+    )
+  );
+}
+
+function renderPeople() {
+  const locked = draw.status !== 'draft';
+  els.peopleHelp.textContent = locked
+    ? "Le tirage est lancé : tu peux encore corriger les prénoms et les photos. Pour ajouter ou retirer quelqu'un, réinitialise d'abord le tirage."
+    : `Touche un rond pour ajouter une photo. Il faut au moins ${MIN_PARTICIPANTS} participants.`;
+  fill(els.people, ...people.map((person) => personRow(person, locked)));
+  els.addPersonBtn.disabled = locked;
+}
+
+els.addPersonBtn.addEventListener('click', () => {
+  people.push({ key: nextKey++, id: null, name: '', photoUrl: null, hasDrawn: false });
+  setDirty(true);
+  renderPeople();
+  els.people.lastElementChild?.querySelector('input')?.focus();
+});
+
+async function savePeople({ quiet = false } = {}) {
+  const payload = people
+    .map((p) => ({ id: p.id, name: p.name.trim(), photoUrl: p.photoUrl }))
+    .filter((p) => p.name);
+  if (payload.length < MIN_PARTICIPANTS) {
+    toast(`Il faut au moins ${MIN_PARTICIPANTS} participants avec un prénom.`, { type: 'error' });
+    return false;
+  }
+  els.savePeopleBtn.disabled = true;
+  try {
+    applyView(await api(`${base}/participants`, { method: 'POST', body: { participants: payload } }));
+    if (!quiet) toast('Participants enregistrés !', { type: 'success', icon: '👫' });
+    return true;
+  } catch (err) {
+    toast(err.message, { type: 'error' });
+    return false;
+  } finally {
+    els.savePeopleBtn.disabled = false;
+  }
+}
+
+els.savePeopleBtn.addEventListener('click', () => savePeople());
+
+async function unlock(person) {
+  const confirmed = await confirmDialog({
+    title: `Débloquer ${person.name} ?`,
+    message: `${person.name} pourra revoir son résultat depuis un autre appareil (pratique après un changement de téléphone).`,
+    confirmLabel: 'Débloquer',
+    icon: '🔓'
+  });
+  if (!confirmed) return;
+  try {
+    applyView(await api(`${base}/participants/${encodeURIComponent(person.id)}/unlock`, { method: 'POST' }), {
+      keepPeople: dirty
+    });
+    toast(`${person.name} peut revoir son résultat.`, { type: 'success', icon: '🔓' });
+  } catch (err) {
+    toast(err.message, { type: 'error' });
+  }
+}
+
+// ---------- Photos : recadrage puis envoi ----------
+
+const crop = { image: null, zoom: 1.15, x: 0, y: 0, person: null, dragging: null };
+const ctx = els.cropCanvas.getContext('2d');
+
+function drawCrop() {
+  const { width, height } = els.cropCanvas;
+  ctx.clearRect(0, 0, width, height);
+  if (!crop.image) return;
+  const scale = Math.max(width / crop.image.width, height / crop.image.height) * crop.zoom;
+  const w = crop.image.width * scale;
+  const hgt = crop.image.height * scale;
+  ctx.drawImage(crop.image, (width - w) / 2 + crop.x, (height - hgt) / 2 + crop.y, w, hgt);
+}
+
+function pickPhoto(person) {
+  crop.person = person;
+  els.fileInput.value = '';
+  els.fileInput.click();
+}
+
+els.fileInput.addEventListener('change', () => {
+  const file = els.fileInput.files[0];
+  if (!file) return;
+  const url = URL.createObjectURL(file);
+  const image = new Image();
+  image.onload = () => {
+    crop.image = image;
+    crop.zoom = 1.15;
+    crop.x = 0;
+    crop.y = 0;
+    els.zoomRange.value = crop.zoom;
+    drawCrop();
+    els.cropDialog.showModal();
+  };
+  image.onerror = () => toast("Impossible de lire cette image.", { type: 'error' });
+  image.src = url;
+});
+
+els.zoomRange.addEventListener('input', () => {
+  crop.zoom = Number(els.zoomRange.value);
+  drawCrop();
+});
+
+els.cropCanvas.addEventListener('pointerdown', (event) => {
+  crop.dragging = { x: event.clientX, y: event.clientY };
+  els.cropCanvas.setPointerCapture(event.pointerId);
+});
+
+els.cropCanvas.addEventListener('pointermove', (event) => {
+  if (!crop.dragging) return;
+  // Le canvas est affiché plus petit que sa taille réelle : on convertit le déplacement.
+  const ratio = els.cropCanvas.width / els.cropCanvas.getBoundingClientRect().width;
+  crop.x += (event.clientX - crop.dragging.x) * ratio;
+  crop.y += (event.clientY - crop.dragging.y) * ratio;
+  crop.dragging = { x: event.clientX, y: event.clientY };
+  drawCrop();
+});
+
+const stopDrag = () => {
+  crop.dragging = null;
+};
+els.cropCanvas.addEventListener('pointerup', stopDrag);
+els.cropCanvas.addEventListener('pointercancel', stopDrag);
+
+els.cropCanvas.addEventListener(
+  'wheel',
+  (event) => {
+    event.preventDefault();
+    crop.zoom = Math.min(4, Math.max(1, crop.zoom * (event.deltaY < 0 ? 1.06 : 1 / 1.06)));
+    els.zoomRange.value = crop.zoom;
+    drawCrop();
+  },
+  { passive: false }
+);
+
+els.cropCancel.addEventListener('click', () => els.cropDialog.close());
+
+els.cropConfirm.addEventListener('click', () => {
+  const person = crop.person;
+  els.cropConfirm.disabled = true;
+  els.cropCanvas.toBlob(
+    async (blob) => {
+      try {
+        if (!blob) throw new Error("Impossible de préparer l'image.");
+        const form = new FormData();
+        form.append('photo', blob, 'photo.webp');
+        const { url } = await api(`${base}/photos`, { method: 'POST', form });
+        const wasClean = !dirty;
+        person.photoUrl = url;
+        els.cropDialog.close();
+        if (wasClean && person.id && (await savePeople({ quiet: true }))) {
+          toast('Photo enregistrée !', { type: 'success', icon: '📸' });
+        } else {
+          setDirty(true);
+          renderPeople();
+          toast('Photo prête : pense à enregistrer les participants.', { icon: '📸' });
+        }
+      } catch (err) {
+        toast(err.message, { type: 'error' });
+      } finally {
+        els.cropConfirm.disabled = false;
+      }
+    },
+    'image/webp',
+    0.9
+  );
+});
+
+// ---------- Lancer / réinitialiser ----------
+
+function note(icon, text, tone = 'gold') {
+  return h('div', { class: `note note--${tone}` }, h('span', { class: 'note__icon', 'aria-hidden': 'true' }, icon), h('p', {}, text));
+}
+
+function renderLaunch() {
+  if (draw.status === 'draft') {
+    const saved = draw.participants.length;
+    fill(els.launchArea, 
+      h(
+        'p',
+        { class: 'muted' },
+        "Quand tout le monde est inscrit, lance le tirage ! Chacun aura une seule personne à gâter : personne ne se tire soi-même, et aucun duo ne se tire mutuellement."
+      ),
+      dirty ? note('💾', "Enregistre d'abord les participants.") : null,
+      !dirty && saved < MIN_PARTICIPANTS
+        ? note('👫', `Il faut au moins ${MIN_PARTICIPANTS} participants enregistrés.`)
+        : null,
+      h(
+        'div',
+        { class: 'actions' },
+        h(
+          'button',
+          { type: 'button', class: 'btn btn-primary btn-lg', disabled: dirty || saved < MIN_PARTICIPANTS, onclick: start },
+          '🎲 Lancer le tirage'
+        )
+      )
+    );
     return;
   }
 
-  // ---------- Gestion du modal ----------
-
-  function openModal() {
-    photoCropModal.style.display = 'flex';
-    photoCropModal.classList.remove('hidden');
-  }
-
-  function closeModal() {
-    photoCropModal.style.display = 'none';
-    photoCropModal.classList.add('hidden');
-    cropImage = null;
-    currentPhotoInput = null;
-    isDragging = false;
-  }
-
-  // ---------- Recadrage (zoom + drag) ----------
-
-  function drawCroppedImage() {
-    if (!cropImage) return;
-
-    const canvas = cropCanvas;
-    const ctx = cropCtx;
-    const img = cropImage;
-
-    const w = canvas.width;
-    const h = canvas.height;
-
-    ctx.clearRect(0, 0, w, h);
-
-    // Échelle de base pour remplir le canvas
-    const baseScale = Math.max(w / img.width, h / img.height);
-    const scale = baseScale * cropZoom;
-
-    const drawW = img.width * scale;
-    const drawH = img.height * scale;
-
-    // Position de l'image, centrée + offset drag
-    const dx = (w - drawW) / 2 + cropOffsetX;
-    const dy = (h - drawH) / 2 + cropOffsetY;
-
-    // Masque circulaire
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(w / 2, h / 2, w / 2, 0, Math.PI * 2);
-    ctx.closePath();
-    ctx.clip();
-
-    ctx.drawImage(img, dx, dy, drawW, drawH);
-
-    ctx.restore();
-  }
-
-  function openCropper(file, targetInput) {
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      const img = new Image();
-      img.onload = () => {
-        cropImage = img;
-        currentPhotoInput = targetInput;
-        cropZoom = parseFloat(zoomRange.value) || 1.3;
-        cropOffsetX = 0;
-        cropOffsetY = 0;
-        drawCroppedImage();
-        openModal();
-      };
-      img.src = e.target.result;
-    };
-    reader.readAsDataURL(file);
-  }
-
-  zoomRange.addEventListener('input', () => {
-    cropZoom = parseFloat(zoomRange.value) || 1.3;
-    drawCroppedImage();
-  });
-
-  // Drag souris
-  cropCanvas.addEventListener('mousedown', (e) => {
-    if (!cropImage) return;
-    isDragging = true;
-    lastDragX = e.clientX;
-    lastDragY = e.clientY;
-  });
-
-  window.addEventListener('mousemove', (e) => {
-    if (!isDragging || !cropImage) return;
-    const dx = e.clientX - lastDragX;
-    const dy = e.clientY - lastDragY;
-    lastDragX = e.clientX;
-    lastDragY = e.clientY;
-
-    cropOffsetX += dx;
-    cropOffsetY += dy;
-    drawCroppedImage();
-  });
-
-  window.addEventListener('mouseup', () => {
-    isDragging = false;
-  });
-
-  // Drag tactile (mobile)
-  cropCanvas.addEventListener(
-    'touchstart',
-    (e) => {
-      if (!cropImage) return;
-      if (e.touches.length !== 1) return;
-      const t = e.touches[0];
-      isDragging = true;
-      lastDragX = t.clientX;
-      lastDragY = t.clientY;
-      e.preventDefault();
-    },
-    { passive: false }
-  );
-
-  cropCanvas.addEventListener(
-    'touchmove',
-    (e) => {
-      if (!isDragging || !cropImage) return;
-      if (e.touches.length !== 1) return;
-      const t = e.touches[0];
-      const dx = t.clientX - lastDragX;
-      const dy = t.clientY - lastDragY;
-      lastDragX = t.clientX;
-      lastDragY = t.clientY;
-      cropOffsetX += dx;
-      cropOffsetY += dy;
-      drawCroppedImage();
-      e.preventDefault();
-    },
-    { passive: false }
-  );
-
-  cropCanvas.addEventListener('touchend', () => {
-    isDragging = false;
-  });
-
-  cancelCropBtn.addEventListener('click', () => {
-    closeModal();
-  });
-
-  confirmCropBtn.addEventListener('click', async () => {
-    if (!cropImage || !currentPhotoInput) {
-      closeModal();
-      return;
-    }
-
-    cropCanvas.toBlob(
-      async (blob) => {
-        if (!blob) {
-          alert("Impossible de générer l'image recadrée.");
-          return;
-        }
-
-        const formData = new FormData();
-        formData.append('photo', blob, 'avatar.png');
-
-        try {
-          const res = await fetch('/api/upload-photo', {
-            method: 'POST',
-            body: formData
-          });
-
-          if (!res.ok) {
-            const err = await res.json().catch(() => ({}));
-            throw new Error(err.error || 'Erreur lors de l’envoi de la photo.');
-          }
-
-          const data = await res.json();
-          currentPhotoInput.value = data.url || '';
-        } catch (err) {
-          console.error(err);
-          alert(err.message || 'Erreur lors de l’envoi de la photo.');
-        } finally {
-          closeModal();
-        }
+  const total = draw.participants.length;
+  const drawn = draw.participants.filter((p) => p.hasDrawn).length;
+  const waiting = draw.participants.filter((p) => !p.hasDrawn).map((p) => p.name);
+  fill(els.launchArea, 
+    h(
+      'p',
+      { class: 'big-number' },
+      drawn === total ? '🎉 Tout le monde a découvert sa personne !' : `${drawn} sur ${total} ont découvert leur personne`
+    ),
+    h(
+      'div',
+      {
+        class: 'progress',
+        role: 'progressbar',
+        'aria-valuemin': '0',
+        'aria-valuemax': String(total),
+        'aria-valuenow': String(drawn)
       },
-      'image/png'
-    );
+      h('div', { class: 'progress__bar', style: `width:${Math.max(4, (drawn / total) * 100)}%` })
+    ),
+    waiting.length ? h('p', { class: 'muted' }, `Pas encore tiré : ${waiting.join(', ')}.`) : null,
+    h(
+      'div',
+      { class: 'actions' },
+      h('button', { type: 'button', class: 'btn btn-danger', onclick: reset }, '↺ Réinitialiser le tirage')
+    )
+  );
+}
+
+async function start() {
+  const confirmed = await confirmDialog({
+    title: 'Lancer le tirage ?',
+    message: `Les ${draw.participants.length} participants vont former une grande ronde des cadeaux. Ensuite, il n'y aura plus qu'à partager le lien !`,
+    confirmLabel: '🎲 Lancer !',
+    icon: '🎲'
   });
-
-  // ---------- Table participants ----------
-
-  function createRow(participant) {
-    const tr = document.createElement('tr');
-    tr.classList.add('participant-row');
-
-    // Nom
-    const tdName = document.createElement('td');
-    const nameInput = document.createElement('input');
-    nameInput.type = 'text';
-    nameInput.placeholder = 'Nom';
-    nameInput.value = participant?.name || '';
-    tdName.appendChild(nameInput);
-
-    // Photo
-    const tdPhoto = document.createElement('td');
-
-    const photoInput = document.createElement('input');
-    photoInput.type = 'text';
-    photoInput.placeholder = 'URL photo (rempli automatiquement)';
-    photoInput.value = participant?.photoUrl || '';
-
-    const fileInput = document.createElement('input');
-    fileInput.type = 'file';
-    fileInput.accept = 'image/*';
-    fileInput.style.marginTop = '4px';
-
-    const preview = document.createElement('div');
-    preview.style.marginTop = '4px';
-
-    const previewImg = document.createElement('img');
-    previewImg.className = 'participant-photo-preview';
-    previewImg.alt = 'Aperçu';
-    if (participant?.photoUrl) {
-      previewImg.src = participant.photoUrl;
-    }
-    preview.appendChild(previewImg);
-
-    // MAJ preview quand URL change
-    photoInput.addEventListener('input', () => {
-      const url = photoInput.value.trim();
-      if (url) {
-        previewImg.src = url;
-      } else {
-        previewImg.removeAttribute('src');
-      }
-    });
-
-    // Ouvrir recadrage quand fichier choisi
-    fileInput.addEventListener('change', () => {
-      const file = fileInput.files[0];
-      if (!file) return;
-      openCropper(file, photoInput);
-    });
-
-    tdPhoto.appendChild(photoInput);
-    tdPhoto.appendChild(fileInput);
-    tdPhoto.appendChild(preview);
-
-    tr.appendChild(tdName);
-    tr.appendChild(tdPhoto);
-    return tr;
+  if (!confirmed) return;
+  try {
+    applyView(await api(`${base}/start`, { method: 'POST' }));
+    confetti();
+    toast('Tirage lancé ! Partage le lien aux copains.', { type: 'success', icon: '🎉' });
+    $('linksCard').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  } catch (err) {
+    toast(err.message, { type: 'error' });
   }
+}
 
-  // ---------- Chargement / sauvegarde du tirage ----------
-
-  async function loadDraw() {
-    try {
-      const res = await fetch(`/api/draws/by-admin/${adminCode}`);
-      if (!res.ok) {
-        adminSubtitle.textContent = 'Tirage introuvable.';
-        adminError.classList.remove('hidden');
-        return;
-      }
-      const data = await res.json();
-
-      drawTitle.textContent = data.title;
-      drawBudget.textContent =
-        data.budget != null ? `${data.budget} € par personne` : 'Pas de budget indiqué';
-
-      participantsBody.innerHTML = '';
-      if (Array.isArray(data.participants) && data.participants.length > 0) {
-        data.participants.forEach((p) => {
-          participantsBody.appendChild(
-            createRow({ name: p.name, photoUrl: p.photoUrl || '' })
-          );
-        });
-      } else {
-        for (let i = 0; i < 3; i++) {
-          participantsBody.appendChild(createRow({ name: '', photoUrl: '' }));
-        }
-      }
-
-      // Lien public si tirage prêt
-      if (data.publicCode && data.status === 'ready') {
-        const origin = window.location.origin;
-        const publicUrl = `${origin}/draw.html?code=${data.publicCode}`;
-        publicUrlInputAdmin.value = publicUrl;
-        publicLinkSection.classList.remove('hidden');
-      } else {
-        publicLinkSection.classList.add('hidden');
-      }
-
-      // Bouton de réinitialisation (une seule fois)
-      if (!resetDrawBtn) {
-        resetDrawBtn = document.createElement('button');
-        resetDrawBtn.type = 'button';
-        resetDrawBtn.className = 'btn-secondary btn-inline';
-        resetDrawBtn.textContent = 'Réinitialiser le tirage';
-        startDrawBtn.parentElement.appendChild(resetDrawBtn);
-
-        resetDrawBtn.addEventListener('click', async () => {
-          if (
-            !confirm(
-              'Réinitialiser le tirage ? Les attributions seront effacées mais les participants conservés.'
-            )
-          ) {
-            return;
-          }
-          try {
-            const resReset = await fetch(`/api/draws/${adminCode}/reset`, {
-              method: 'POST'
-            });
-            if (!resReset.ok) {
-              const err = await resReset.json().catch(() => ({}));
-              throw new Error(err.error || 'Erreur lors de la réinitialisation.');
-            }
-            alert(
-              'Tirage réinitialisé. Tu peux à nouveau modifier les participants et relancer.'
-            );
-            await loadDraw();
-          } catch (err) {
-            console.error(err);
-            alert(err.message || 'Erreur lors de la réinitialisation.');
-          }
-        });
-      }
-
-      adminSubtitle.textContent =
-        'Configure les participants, lance ou réinitialise le tirage.';
-      adminContent.classList.remove('hidden');
-    } catch (err) {
-      console.error(err);
-      adminSubtitle.textContent = 'Erreur lors du chargement du tirage.';
-      adminError.classList.remove('hidden');
-    }
+async function reset() {
+  const drawn = draw.participants.filter((p) => p.hasDrawn).length;
+  const confirmed = await confirmDialog({
+    title: 'Réinitialiser le tirage ?',
+    message:
+      drawn > 0
+        ? `${drawn} personne${drawn > 1 ? 's ont' : ' a'} déjà découvert son résultat : il ne sera plus valable et tout le monde devra refaire le tirage.`
+        : 'Les attributions seront effacées. Les participants sont conservés.',
+    confirmLabel: 'Réinitialiser',
+    icon: '↺'
+  });
+  if (!confirmed) return;
+  try {
+    applyView(await api(`${base}/reset`, { method: 'POST' }), { keepPeople: dirty });
+    toast('Tirage réinitialisé.', { icon: '↺' });
+  } catch (err) {
+    toast(err.message, { type: 'error' });
   }
+}
 
-  addParticipantBtn.addEventListener('click', () => {
-    participantsBody.appendChild(createRow({ name: '', photoUrl: '' }));
-  });
+// ---------- Liens ----------
 
-  saveParticipantsBtn.addEventListener('click', async () => {
-    const rows = participantsBody.querySelectorAll('.participant-row');
-    const participants = [];
+function renderLinks() {
+  const origin = window.location.origin;
+  els.publicUrl.value = `${origin}/draw.html?code=${draw.publicCode}`;
+  els.adminUrl.value = `${origin}/admin.html?code=${draw.adminCode}`;
+}
 
-    rows.forEach((row) => {
-      const inputs = row.querySelectorAll('input[type="text"]');
-      const name = inputs[0].value.trim();
-      const photoUrl = inputs[1].value.trim();
-      if (name) {
-        participants.push({ name, photoUrl });
-      }
-    });
-
-    if (participants.length < 3) {
-      alert('Merci de renseigner au moins 3 participants.');
-      return;
-    }
-
-    try {
-      const res = await fetch(`/api/draws/${adminCode}/participants`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ participants })
-      });
-
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || "Erreur lors de l'enregistrement des participants.");
-      }
-
-      alert('Participants enregistrés.');
-      await loadDraw();
-    } catch (err) {
-      console.error(err);
-      alert(err.message || "Erreur lors de l'enregistrement des participants.");
-    }
-  });
-
-  startDrawBtn.addEventListener('click', async () => {
-    if (
-      !confirm(
-        'Lancer le tirage ? Tu ne pourras plus modifier les participants sans réinitialiser.'
-      )
-    ) {
-      return;
-    }
-
-    try {
-      const res = await fetch(`/api/draws/${adminCode}/start`, {
-        method: 'POST'
-      });
-
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || 'Erreur lors du tirage.');
-      }
-
-      const data = await res.json();
-      const origin = window.location.origin;
-      const publicUrl = `${origin}/draw.html?code=${data.publicCode}`;
-      publicUrlInputAdmin.value = publicUrl;
-      publicLinkSection.classList.remove('hidden');
-      alert('Tirage lancé ! Tu peux maintenant partager le lien aux participants.');
-    } catch (err) {
-      console.error(err);
-      alert(err.message || 'Erreur lors du tirage.');
-    }
-  });
-
-  loadDraw();
+document.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-copy]');
+  if (button) copyText($(button.dataset.copy).value);
 });
+
+// ---------- Archives ----------
+
+function renderReveal() {
+  if (draw.status !== 'ready') {
+    fill(els.revealArea, 
+      h(
+        'p',
+        { class: 'muted' },
+        'Une fois le tirage lancé et les cadeaux offerts, tu pourras dévoiler à tout le monde qui offrait à qui.'
+      )
+    );
+    return;
+  }
+  if (!draw.revealed) {
+    fill(els.revealArea, 
+      h(
+        'p',
+        { class: 'muted' },
+        'Après la remise des cadeaux, dévoile qui offrait à qui : les résultats apparaîtront dans les archives, visibles par tout le monde.'
+      ),
+      h(
+        'div',
+        { class: 'actions' },
+        h('button', { type: 'button', class: 'btn btn-gold', onclick: () => setRevealed(true) }, '📜 Dévoiler les résultats')
+      )
+    );
+    return;
+  }
+  fill(els.revealArea, 
+    note('✅', 'Les résultats sont visibles par tout le monde dans les archives.', 'green'),
+    h(
+      'div',
+      { class: 'actions' },
+      h('a', { class: 'btn btn-gold', href: `/archives.html?draw=${encodeURIComponent(draw.id)}` }, '📜 Voir dans les archives'),
+      h('button', { type: 'button', class: 'btn btn-secondary', onclick: () => setRevealed(false) }, '🙈 Masquer à nouveau')
+    )
+  );
+}
+
+async function setRevealed(revealed) {
+  if (revealed) {
+    const missing = draw.participants.filter((p) => !p.hasDrawn).length;
+    const confirmed = await confirmDialog({
+      title: 'Dévoiler les résultats ?',
+      message:
+        (missing > 0
+          ? `Attention : ${missing} personne${missing > 1 ? 's n’ont' : ' n’a'} pas encore tiré ! `
+          : '') + 'Tout le monde pourra voir qui a offert à qui. À faire après la remise des cadeaux !',
+      confirmLabel: '📜 Dévoiler',
+      icon: '📜',
+      tone: 'gold'
+    });
+    if (!confirmed) return;
+  }
+  try {
+    applyView(await api(`${base}/reveal`, { method: 'POST', body: { revealed } }), { keepPeople: dirty });
+    if (revealed) confetti();
+    toast(revealed ? 'Résultats dévoilés dans les archives !' : 'Résultats masqués.', {
+      type: 'success',
+      icon: revealed ? '📜' : '🙈'
+    });
+  } catch (err) {
+    toast(err.message, { type: 'error' });
+  }
+}
+
+load();

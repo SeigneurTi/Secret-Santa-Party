@@ -12,6 +12,9 @@ CREATE TABLE IF NOT EXISTS draws (
   updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Date à laquelle l'organisateur a rendu les résultats publics (NULL = secret).
+ALTER TABLE draws ADD COLUMN IF NOT EXISTS revealed_at TIMESTAMPTZ;
+
 CREATE TABLE IF NOT EXISTS participants (
   id                      TEXT PRIMARY KEY,
   draw_id                 TEXT NOT NULL REFERENCES draws(id) ON DELETE CASCADE,
@@ -22,6 +25,9 @@ CREATE TABLE IF NOT EXISTS participants (
   created_at              TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at              TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Liste d'envies, visible par la personne qui doit offrir le cadeau.
+ALTER TABLE participants ADD COLUMN IF NOT EXISTS wishlist TEXT;
 
 CREATE INDEX IF NOT EXISTS participants_draw_id_idx ON participants(draw_id);
 

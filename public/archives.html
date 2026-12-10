@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Les archives du Père Noël 📜</title>
+  <meta name="description" content="Qui offrait à qui ? Les secrets des Noëls passés enfin dévoilés." />
+  <meta name="theme-color" content="#061027" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="📜 Les archives du Père Noël Secret" />
+  <meta property="og:description" content="Qui offrait à qui ? Les secrets des Noëls passés enfin dévoilés." />
+  <meta property="og:image" content="https://secret-santa-party.onrender.com/img/og.jpg" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <link rel="icon" href="/img/favicon.svg" type="image/svg+xml" />
+  <link rel="preload" href="/fonts/fredoka.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="/fonts/mountains-of-christmas-700.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="/styles.css" />
+  <script type="module" src="/js/archives.js"></script>
+</head>
+<body>
+  <main class="page page--wide">
+    <header class="page-head">
+      <p class="kicker">📜 Les archives du Père Noël</p>
+      <h1 class="page-title">Qui offrait à qui ?</h1>
+      <p class="page-sub">Une fois les cadeaux offerts, les secrets peuvent enfin être révélés…</p>
+      <nav class="year-tabs" id="yearTabs" aria-label="Années"></nav>
+    </header>
+
+    <div id="archive" aria-live="polite"></div>
+  </main>
+</body>
+</html>
