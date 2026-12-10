@@ -386,8 +386,8 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     });
 
-    if (participants.length < 2) {
-      alert('Merci de renseigner au moins 2 participants.');
+    if (participants.length < 3) {
+      alert('Merci de renseigner au moins 3 participants.');
       return;
     }
 

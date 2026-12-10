@@ -1,117 +1,56 @@
 const express = require('express');
-const path = require('path');
-const fs = require('fs');
-const cors = require('cors');
+const path = require('node:path');
+const fs = require('node:fs');
+const { randomBytes } = require('node:crypto');
 const multer = require('multer');
 const { Pool } = require('pg');
+const { MIN_PARTICIPANTS, generateAssignment } = require('./lib/assignment');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 
 // ---------- Postgres ----------
 
-// Exemple de config : DATABASE_URL=postgres://user:pass@host:port/dbname
+if (!process.env.DATABASE_URL) {
+  console.error('DATABASE_URL manquante. Voir le README (fichier .env).');
+  process.exit(1);
+}
+
+// Exemple : DATABASE_URL=postgres://user:pass@host:port/dbname
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
-  ssl:
-    process.env.DATABASE_SSL === 'false'
-      ? false
-      : {
-          rejectUnauthorized: false
-        }
+  ssl: process.env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: false }
 });
 
-// Petit helper pratique
 async function query(text, params) {
-  const res = await pool.query(text, params);
-  return res;
+  return pool.query(text, params);
 }
 
-// ---------- Uploads ----------
-
-const UPLOAD_DIR = path.join(__dirname, 'public', 'uploads');
-
-// Ensure upload dir exists
-if (!fs.existsSync(UPLOAD_DIR)) {
-  fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+// Crée les tables si elles n'existent pas encore.
+async function migrate() {
+  const schema = fs.readFileSync(path.join(__dirname, 'db', 'schema.sql'), 'utf8');
+  await pool.query(schema);
 }
 
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    cb(null, UPLOAD_DIR);
-  },
-  filename: (req, file, cb) => {
-    const ext = path.extname(file.originalname || '');
-    const base = path
-      .basename(file.originalname || 'photo', ext)
-      .replace(/[^a-z0-9_-]/gi, '_')
-      .toLowerCase();
-    const unique = Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
-    cb(null, `${base}_${unique}${ext}`);
-  }
+// ---------- Uploads (stockés en base) ----------
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 2 * 1024 * 1024 },
+  fileFilter: (req, file, cb) => cb(null, /^image\/(png|jpeg|webp|gif)$/.test(file.mimetype))
 });
 
-const upload = multer({ storage });
-
-app.use(cors());
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
 // ---------- Helpers: IDs & Codes ----------
 
 function randomId(prefix = 'd') {
-  return (
-    prefix +
-    '_' +
-    Math.random().toString(36).slice(2, 10) +
-    Math.random().toString(36).slice(2, 10)
-  );
+  return `${prefix}_${randomBytes(8).toString('hex')}`;
 }
 
-function randomCode(length = 16) {
-  const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
-  let out = '';
-  for (let i = 0; i < length; i++) {
-    out += chars.charAt(Math.floor(Math.random() * chars.length));
-  }
-  return out;
-}
-
-// ---------- Derangement ----------
-
-function shuffle(array) {
-  const arr = [...array];
-  for (let i = arr.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [arr[i], arr[j]] = [arr[j], arr[i]];
-  }
-  return arr;
-}
-
-function generateDerangement(participantIds) {
-  if (participantIds.length < 2) {
-    throw new Error('Il faut au moins 2 participants pour lancer le tirage.');
-  }
-  let attempts = 0;
-  while (attempts < 10000) {
-    attempts++;
-    const shuffled = shuffle(participantIds);
-    let valid = true;
-    for (let i = 0; i < participantIds.length; i++) {
-      if (participantIds[i] === shuffled[i]) {
-        valid = false;
-        break;
-      }
-    }
-    if (valid) {
-      const map = {};
-      for (let i = 0; i < participantIds.length; i++) {
-        map[participantIds[i]] = shuffled[i];
-      }
-      return map;
-    }
-  }
-  throw new Error('Impossible de générer un tirage valide. Réessayez.');
+function randomCode() {
+  return randomBytes(15).toString('base64url');
 }
 
 // ---------- API routes ----------
@@ -127,12 +66,36 @@ app.get('/api/health', async (req, res) => {
 });
 
 // Upload d'une photo (admin)
-app.post('/api/upload-photo', upload.single('photo'), (req, res) => {
+app.post('/api/upload-photo', upload.single('photo'), async (req, res) => {
   if (!req.file) {
-    return res.status(400).json({ error: 'Aucun fichier reçu.' });
+    return res.status(400).json({ error: 'Aucune image reçue (PNG, JPEG, WebP ou GIF, 2 Mo max).' });
   }
-  const url = `/uploads/${req.file.filename}`;
-  res.json({ url });
+  const id = randomId('ph');
+  try {
+    await query('INSERT INTO photos (id, content_type, data) VALUES ($1, $2, $3)', [
+      id,
+      req.file.mimetype,
+      req.file.buffer
+    ]);
+    res.json({ url: `/photos/${id}` });
+  } catch (err) {
+    console.error('Error saving photo', err);
+    res.status(500).json({ error: "Erreur lors de l'enregistrement de la photo." });
+  }
+});
+
+// Servir une photo stockée en base
+app.get('/photos/:id', async (req, res) => {
+  try {
+    const result = await query('SELECT content_type, data FROM photos WHERE id = $1', [req.params.id]);
+    if (result.rows.length === 0) return res.status(404).end();
+    res.set('Content-Type', result.rows[0].content_type);
+    res.set('Cache-Control', 'public, max-age=31536000, immutable');
+    res.send(result.rows[0].data);
+  } catch (err) {
+    console.error('Error reading photo', err);
+    res.status(500).end();
+  }
 });
 
 // Créer un nouveau tirage
@@ -143,8 +106,8 @@ app.post('/api/draws', async (req, res) => {
   }
 
   const id = randomId('draw');
-  const adminCode = randomCode(20);
-  const publicCode = randomCode(20);
+  const adminCode = randomCode();
+  const publicCode = randomCode();
   const now = new Date().toISOString();
 
   try {
@@ -213,9 +176,9 @@ app.post('/api/draws/:adminCode/participants', async (req, res) => {
   const { adminCode } = req.params;
   const { participants } = req.body || {};
 
-  if (!Array.isArray(participants) || participants.length < 2) {
+  if (!Array.isArray(participants) || participants.length < MIN_PARTICIPANTS) {
     return res.status(400).json({
-      error: 'Merci de fournir au moins 2 participants.'
+      error: `Merci de fournir au moins ${MIN_PARTICIPANTS} participants.`
     });
   }
 
@@ -226,9 +189,9 @@ app.post('/api/draws/:adminCode/participants', async (req, res) => {
     }))
     .filter((p) => p.name.length > 0);
 
-  if (cleaned.length < 2) {
+  if (cleaned.length < MIN_PARTICIPANTS) {
     return res.status(400).json({
-      error: 'Merci de fournir au moins 2 participants avec un nom non vide.'
+      error: `Merci de fournir au moins ${MIN_PARTICIPANTS} participants avec un nom non vide.`
     });
   }
 
@@ -319,14 +282,14 @@ app.post('/api/draws/:adminCode/start', async (req, res) => {
     );
     const ids = participantsRes.rows.map((r) => r.id);
 
-    if (ids.length < 2) {
+    if (ids.length < MIN_PARTICIPANTS) {
       await client.query('ROLLBACK');
       return res.status(400).json({
-        error: 'Il faut au moins 2 participants pour lancer le tirage.'
+        error: `Il faut au moins ${MIN_PARTICIPANTS} participants pour lancer le tirage.`
       });
     }
 
-    const derangementMap = generateDerangement(ids);
+    const derangementMap = generateAssignment(ids);
     const now = new Date().toISOString();
 
     // Appliquer les attributions
@@ -548,10 +511,17 @@ app.post('/api/draws/:publicCode/draw', async (req, res) => {
 });
 
 // Fallback: renvoyer index.html
-app.get('*', (req, res) => {
+app.get('/{*splat}', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
 
-app.listen(PORT, () => {
-  console.log(`Secret Santa app listening on port ${PORT}`);
-});
+migrate()
+  .then(() => {
+    app.listen(PORT, () => {
+      console.log(`Secret Santa app listening on http://localhost:${PORT}`);
+    });
+  })
+  .catch((err) => {
+    console.error('Impossible de préparer la base de données :', err.message);
+    process.exit(1);
+  });

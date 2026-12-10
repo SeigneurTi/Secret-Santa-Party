@@ -1,4 +1,6 @@
 node_modules
 npm-debug.log
 .env
-data/db.json
+data/
+# Anciennes photos stockées sur disque (désormais stockées en base)
+public/uploads/
